@@ -1,0 +1,308 @@
+import React, { useEffect, useState } from 'react';
+import { Banknote, Check, CreditCard, Landmark, UserCheck, Wallet, X } from 'lucide-react';
+import type { BusinessId, Customer, PaymentMethod } from '../types/pos';
+import { BANK_DATA, formatCurrency } from '../utils/posHelpers';
+import { CustomerPicker } from './CustomerPicker';
+
+interface CheckoutModalProps {
+  open: boolean;
+  business: BusinessId;
+  total: number;
+  customers: Customer[];
+  selectedCustomerId: string;
+  initialMethod?: PaymentMethod;
+  isSubmitting: boolean;
+  onSelectCustomer: (id: string, name: string) => void;
+  onCreateCustomer: (prefillName?: string) => void;
+  onClose: () => void;
+  onConfirm: (params: {
+    method: PaymentMethod;
+    abonoInicial: number;
+    montoRecibido: number;
+    cambio: number;
+  }) => Promise<void>;
+}
+
+const METHODS: Array<{ value: PaymentMethod; label: string; icon: React.ReactNode }> = [
+  { value: 'Efectivo', label: 'Efectivo', icon: <Banknote className="h-4 w-4" /> },
+  { value: 'Tarjeta', label: 'Tarjeta', icon: <CreditCard className="h-4 w-4" /> },
+  { value: 'Transferencia', label: 'SPEI', icon: <Landmark className="h-4 w-4" /> },
+  { value: 'Crédito', label: 'Fiado', icon: <Wallet className="h-4 w-4" /> },
+];
+
+export const CheckoutModal: React.FC<CheckoutModalProps> = ({
+  open,
+  business,
+  total,
+  customers,
+  selectedCustomerId,
+  initialMethod = 'Efectivo',
+  isSubmitting,
+  onSelectCustomer,
+  onCreateCustomer,
+  onClose,
+  onConfirm,
+}) => {
+  const [method, setMethod] = useState<PaymentMethod>(initialMethod);
+  const [cashInput, setCashInput] = useState('');
+  const [depositInput, setDepositInput] = useState('');
+  const [editingCustomer, setEditingCustomer] = useState(false);
+
+  // Automatic reset every time modal opens
+  useEffect(() => {
+    if (open) {
+      setMethod(initialMethod);
+      setCashInput('');
+      setDepositInput('');
+      setEditingCustomer(false);
+    }
+  }, [open, initialMethod]);
+
+  if (!open) return null;
+
+  const activeCustomer = customers.find((c) => c.id === selectedCustomerId);
+  const customerDisplay =
+    selectedCustomerId === 'General' || !activeCustomer
+      ? 'Cliente General'
+      : activeCustomer.nombre;
+
+  const cashReceived = parseFloat(cashInput) || 0;
+  const changeAmount = cashReceived > total ? cashReceived - total : 0;
+  const initialDeposit = Math.min(total, Math.max(0, parseFloat(depositInput) || 0));
+  const pendingAmount = Math.max(0, total - initialDeposit);
+
+  const isCreditBlocked = method === 'Crédito' && selectedCustomerId === 'General';
+  const bankInfo = BANK_DATA[business];
+
+  // Explicit click-only confirmation (Enter key NEVER submits checkout)
+  const handleConfirmClick = async () => {
+    if (isCreditBlocked || isSubmitting) return;
+    await onConfirm({
+      method,
+      abonoInicial: method === 'Crédito' ? initialDeposit : total,
+      montoRecibido: method === 'Efectivo' ? (cashReceived > 0 ? cashReceived : total) : total,
+      cambio: method === 'Efectivo' ? changeAmount : 0,
+    });
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+      <div
+        role="dialog"
+        aria-modal="true"
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') {
+            e.preventDefault();
+            (e.target as HTMLInputElement).blur();
+          }
+        }}
+        className="surface-card w-full max-w-md space-y-4 rounded-3xl border border-white/[0.08] bg-slate-900/95 p-5 backdrop-blur-xl sm:p-6"
+      >
+        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+          <h3 className="font-display text-base font-bold text-white">Cobrar Ticket</h3>
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Clean customer summary without giant dropdown */}
+        <div className="space-y-2.5 rounded-2xl border border-slate-800 bg-slate-950 p-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <UserCheck className="h-4 w-4 shrink-0 text-indigo-400" />
+              <div className="min-w-0">
+                <span className="block text-[11px] text-slate-400">Cliente</span>
+                <span className="block truncate text-sm font-semibold text-white">
+                  {customerDisplay}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setEditingCustomer((v) => !v)}
+              className="min-h-[36px] shrink-0 rounded-xl border border-slate-700 bg-slate-900 px-3 text-xs font-semibold text-indigo-300 hover:bg-slate-800"
+            >
+              {editingCustomer ? 'Listo' : 'Cambiar'}
+            </button>
+          </div>
+
+          {editingCustomer && (
+            <div className="border-t border-slate-800 pt-2.5">
+              <CustomerPicker
+                customers={customers}
+                selectedCustomerId={selectedCustomerId}
+                onSelect={(id, name) => {
+                  onSelectCustomer(id, name);
+                  setEditingCustomer(false);
+                }}
+                onCreateNew={onCreateCustomer}
+                compact
+              />
+            </div>
+          )}
+
+          <div className="flex items-baseline justify-between border-t border-slate-800 pt-2.5">
+            <span className="text-xs font-medium text-slate-400">Total a cobrar</span>
+            <span className="font-mono text-2xl font-bold text-emerald-400 tabular-nums">
+              {formatCurrency(total)}
+            </span>
+          </div>
+        </div>
+
+        {/* 4 Payment Method Options revealed after pressing Cobrar */}
+        <div className="space-y-1.5">
+          <span className="block text-xs font-medium text-slate-400">Método de pago</span>
+          <div className="grid grid-cols-4 gap-2">
+            {METHODS.map((m) => {
+              const active = method === m.value;
+              return (
+                <button
+                  key={m.value}
+                  type="button"
+                  onClick={() => setMethod(m.value)}
+                  className={`flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-2xl border px-2 py-2 text-xs font-bold transition-all ${
+                    active
+                      ? m.value === 'Crédito'
+                        ? 'btn-premium-amber border-amber-400/50 text-white'
+                        : 'btn-premium-indigo border-indigo-400/50 text-white'
+                      : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-700 hover:bg-slate-800'
+                  }`}
+                >
+                  {m.icon}
+                  <span className="whitespace-nowrap">{m.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Cash calculator */}
+        {method === 'Efectivo' && (
+          <div className="space-y-2.5 rounded-2xl border border-slate-800 bg-slate-950 p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="cashInputField" className="text-xs font-medium text-slate-300">
+                Paga con ($)
+              </label>
+              <input
+                id="cashInputField"
+                type="number"
+                step="0.01"
+                min="0"
+                value={cashInput}
+                onChange={(e) => setCashInput(e.target.value)}
+                placeholder={total.toFixed(2)}
+                className="h-10 w-36 rounded-xl border border-slate-800 bg-slate-900 px-3 text-right font-mono text-sm font-bold text-white tabular-nums focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setCashInput(total.toFixed(2))}
+                className="min-h-[34px] rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-2.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25"
+              >
+                Exacto
+              </button>
+              {[50, 100, 200, 500].map((bill) => (
+                <button
+                  key={bill}
+                  type="button"
+                  onClick={() => setCashInput(String(bill))}
+                  className="min-h-[34px] rounded-lg border border-slate-800 bg-slate-900 px-2.5 font-mono text-xs font-semibold text-slate-200 hover:border-slate-700 hover:bg-slate-800 tabular-nums"
+                >
+                  ${bill}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-between border-t border-slate-800 pt-2">
+              <span className="text-xs text-slate-400">Cambio</span>
+              <span className="font-mono text-base font-bold text-amber-400 tabular-nums">
+                {formatCurrency(changeAmount)}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* SPEI Info Summary */}
+        {method === 'Transferencia' && (
+          <div className="space-y-1 rounded-2xl border border-cyan-500/30 bg-slate-950 p-3.5 text-xs">
+            <div className="flex justify-between">
+              <span className="text-slate-400">Institución</span>
+              <span className="font-bold text-white">{bankInfo.bank}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-slate-400">CLABE</span>
+              <span className="font-mono font-bold text-cyan-400 tabular-nums">
+                {bankInfo.clabe}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Credit / Fiado with optional initial advance/abono */}
+        {method === 'Crédito' && (
+          <div className="space-y-2.5 rounded-2xl border border-slate-800 bg-slate-950 p-3.5">
+            {isCreditBlocked && (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+                <span>Selecciona un cliente para fiar.</span>
+                <button
+                  type="button"
+                  onClick={() => setEditingCustomer(true)}
+                  className="font-bold underline"
+                >
+                  Elegir
+                </button>
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="depositInputField" className="text-xs font-medium text-slate-300">
+                ¿Dejó algún adelanto? ($)
+              </label>
+              <input
+                id="depositInputField"
+                type="number"
+                step="0.01"
+                min="0"
+                max={total}
+                value={depositInput}
+                onChange={(e) => setDepositInput(e.target.value)}
+                placeholder="0.00"
+                className="h-10 w-32 rounded-xl border border-slate-800 bg-slate-900 px-3 text-right font-mono text-sm font-bold text-emerald-400 tabular-nums focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div className="flex items-center justify-between border-t border-slate-800 pt-2">
+              <span className="text-xs text-slate-400">Saldo pendiente</span>
+              <span className="font-mono text-base font-bold text-rose-400 tabular-nums">
+                {formatCurrency(pendingAmount)}
+              </span>
+            </div>
+          </div>
+        )}
+
+        <div className="flex gap-2.5 pt-1">
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[46px] flex-1 rounded-2xl border border-white/[0.06] bg-slate-800/80 text-xs font-bold text-slate-300 hover:bg-slate-700"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            disabled={isSubmitting || isCreditBlocked}
+            onClick={() => void handleConfirmClick()}
+            className="btn-premium-emerald flex min-h-[46px] flex-[2] items-center justify-center gap-2 rounded-2xl text-sm font-bold text-white transition-all disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none"
+          >
+            <Check className="h-4 w-4" />
+            <span>{isSubmitting ? 'Procesando...' : 'Confirmar Cobro'}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

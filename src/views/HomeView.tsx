@@ -1,0 +1,172 @@
+import React from 'react';
+import {
+  AlertTriangle,
+  BarChart3,
+  ShoppingCart,
+  Users,
+  UtensilsCrossed,
+  Wifi,
+  WifiOff,
+} from 'lucide-react';
+import type { BusinessId, TabId } from '../types/pos';
+import { formatCurrency, getBusinessLabel } from '../utils/posHelpers';
+
+interface HomeViewProps {
+  business: BusinessId;
+  isOnline: boolean;
+  logoSrc: string;
+  salesToday: number;
+  lowStockCount: number;
+  totalReceivable: number;
+  onNavigate: (tab: TabId, options?: { lowStockOnly?: boolean; customerFilter?: 'todos' | 'fiados' | 'top' }) => void;
+}
+
+export const HomeView: React.FC<HomeViewProps> = ({
+  business,
+  isOnline,
+  logoSrc,
+  salesToday,
+  lowStockCount,
+  totalReceivable,
+  onNavigate,
+}) => {
+  const bizTitle = getBusinessLabel(business);
+
+  return (
+    <section className="flex-1 overflow-y-auto px-4 py-6 sm:px-8 sm:py-8">
+      <div className="mx-auto flex min-h-full max-w-4xl flex-col items-center justify-between gap-8">
+        {/* Hero Brand Emblem: Pure Floating Neon Contours + Circular Prismatic Aurora Halo */}
+        <div className="my-auto flex flex-col items-center text-center">
+          <div className="aurora-orb relative mb-5 flex h-44 w-44 items-center justify-center sm:h-52 sm:w-52">
+            <img
+              src={logoSrc}
+              alt={bizTitle}
+              referrerPolicy="no-referrer"
+              className={`logo-float relative z-10 h-full w-full object-contain ${
+                business === 'drinks'
+                  ? 'drop-shadow-[0_0_20px_rgba(34,211,238,0.58)]'
+                  : 'drop-shadow-[0_0_20px_rgba(129,140,248,0.58)]'
+              }`}
+            />
+          </div>
+
+          <h1 className="font-display text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+            {bizTitle}
+          </h1>
+          <p className="mt-1 text-xs text-slate-400 sm:text-sm">
+            {business === 'drinks'
+              ? 'Barra · Micheladas · Palomas · Comandas'
+              : 'Mostrador · Botanas · Dulces · Ventas rápidas'}
+          </p>
+
+          <div className="mt-3.5 flex items-center justify-center">
+            <span
+              className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
+                isOnline ? 'text-emerald-400' : 'text-amber-300'
+              }`}
+            >
+              {isOnline ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
+              <span>{isOnline ? 'En línea · Sincronizado' : 'Sin internet · Modo local'}</span>
+            </span>
+          </div>
+        </div>
+
+        {/* 3 KPI Summary Cards */}
+        <div className="grid w-full grid-cols-3 gap-2.5 sm:gap-4">
+          <button
+            type="button"
+            onClick={() => onNavigate('historial')}
+            className="surface-card flex flex-col items-center justify-center rounded-2xl border border-emerald-500/20 bg-slate-900/90 p-3.5 text-center transition-all hover:-translate-y-0.5 hover:border-emerald-400/40 hover:bg-slate-800/80 sm:p-4"
+          >
+            <span className="text-[11px] font-semibold text-slate-400">Ventas Hoy</span>
+            <span className="mt-1 font-mono text-sm font-bold text-emerald-400 tabular-nums sm:text-xl">
+              {formatCurrency(salesToday)}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('inventario', { lowStockOnly: true })}
+            className={`surface-card flex flex-col items-center justify-center rounded-2xl border p-3.5 text-center transition-all hover:-translate-y-0.5 sm:p-4 ${
+              lowStockCount > 0
+                ? 'border-rose-500/35 bg-rose-950/20 hover:border-rose-400/60'
+                : 'border-white/[0.07] bg-slate-900/90 hover:border-slate-700'
+            }`}
+          >
+            <span className="flex items-center justify-center gap-1 text-[11px] font-semibold text-rose-400">
+              <AlertTriangle className="h-3 w-3" />
+              <span>A Surtir</span>
+            </span>
+            <span className="mt-1 font-mono text-sm font-bold text-rose-400 tabular-nums sm:text-xl">
+              {lowStockCount} prod
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('clientes', { customerFilter: 'fiados' })}
+            className="surface-card flex flex-col items-center justify-center rounded-2xl border border-amber-500/20 bg-slate-900/90 p-3.5 text-center transition-all hover:-translate-y-0.5 hover:border-amber-400/40 hover:bg-slate-800/80 sm:p-4"
+          >
+            <span className="text-[11px] font-semibold text-slate-400">Por Cobrar</span>
+            <span className="mt-1 font-mono text-sm font-bold text-amber-400 tabular-nums sm:text-xl">
+              {formatCurrency(totalReceivable)}
+            </span>
+          </button>
+        </div>
+
+        {/* Quick Navigation Grid (KDS strictly hidden on Nexus POS) */}
+        <div
+          className={`grid w-full gap-3 ${
+            business === 'drinks' ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => onNavigate('venta')}
+            className="surface-card flex min-h-[104px] flex-col items-center justify-center gap-2.5 rounded-3xl border border-white/[0.07] bg-slate-900/90 p-4 text-center transition-all hover:-translate-y-0.5 hover:border-indigo-400/45 hover:bg-slate-800/75"
+          >
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-indigo-400/25 bg-indigo-500/15 text-indigo-300 shadow-[0_0_18px_-4px_rgba(99,102,241,0.5)]">
+              <ShoppingCart className="h-5 w-5" />
+            </div>
+            <span className="text-xs font-bold text-slate-100">Venta</span>
+          </button>
+
+          {business === 'drinks' && (
+            <button
+              type="button"
+              onClick={() => onNavigate('kds')}
+              className="surface-card flex min-h-[104px] flex-col items-center justify-center gap-2.5 rounded-3xl border border-white/[0.07] bg-slate-900/90 p-4 text-center transition-all hover:-translate-y-0.5 hover:border-emerald-400/45 hover:bg-slate-800/75"
+            >
+              <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-emerald-400/25 bg-emerald-500/15 text-emerald-300 shadow-[0_0_18px_-4px_rgba(16,185,129,0.5)]">
+                <UtensilsCrossed className="h-5 w-5" />
+              </div>
+              <span className="text-xs font-bold text-slate-100">Comandas</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => onNavigate('clientes', { customerFilter: 'todos' })}
+            className="surface-card flex min-h-[104px] flex-col items-center justify-center gap-2.5 rounded-3xl border border-white/[0.07] bg-slate-900/90 p-4 text-center transition-all hover:-translate-y-0.5 hover:border-amber-400/45 hover:bg-slate-800/75"
+          >
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-amber-400/25 bg-amber-500/15 text-amber-300 shadow-[0_0_18px_-4px_rgba(245,158,11,0.5)]">
+              <Users className="h-5 w-5" />
+            </div>
+            <span className="text-xs font-bold text-slate-100">Clientes</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('utilidades')}
+            className="surface-card flex min-h-[104px] flex-col items-center justify-center gap-2.5 rounded-3xl border border-white/[0.07] bg-slate-900/90 p-4 text-center transition-all hover:-translate-y-0.5 hover:border-rose-400/45 hover:bg-slate-800/75"
+          >
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-rose-400/25 bg-rose-500/15 text-rose-300 shadow-[0_0_18px_-4px_rgba(244,63,94,0.5)]">
+              <BarChart3 className="h-5 w-5" />
+            </div>
+            <span className="text-xs font-bold text-slate-100">Finanzas</span>
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+};

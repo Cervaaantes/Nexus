@@ -1,0 +1,1778 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Infinity as InfinityIcon,
+  Pencil,
+  Plus,
+  Tags,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type {
+  BusinessId,
+  Entrada,
+  Expense,
+  InvSubTab,
+  Merma,
+  Product,
+} from '../types/pos';
+import { EXPENSE_CATEGORIES } from '../types/pos';
+import {
+  computePepsDeduction,
+  exportInventoryCSV,
+  formatCurrency,
+  getCostPrice,
+  getLocalDateKey,
+  getSalePrice,
+  isItemPrepared,
+  isItemUnlimited,
+  MONTH_NAMES,
+  normalizeTxt,
+} from '../utils/posHelpers';
+import { ProductAutocomplete } from '../components/ProductAutocomplete';
+import { SearchBar } from '../components/SearchBar';
+
+interface InventarioViewProps {
+  business: BusinessId;
+  activeSubTab: InvSubTab;
+  onChangeSubTab: (sub: InvSubTab) => void;
+  lowStockFilter: boolean;
+  onToggleLowStockFilter: (v: boolean) => void;
+  products: Product[];
+  categories: string[];
+  entradas: Entrada[];
+  mermas: Merma[];
+  expenses: Expense[];
+  onOpenManageCategories: () => void;
+  onOpenProductModal: (productId?: string) => void;
+  onSaveLoteExisting: (params: {
+    productId: string;
+    qty: number;
+    cost: number;
+  }) => Promise<boolean>;
+  onSaveLoteNewProduct: (params: {
+    nombre: string;
+    codigo: string;
+    categoria: string;
+    qty: number;
+    stockMinimo: number;
+    cost: number;
+    price: number;
+    isUnlimited: boolean;
+    isPrepared: boolean;
+    allowedOptionIds: string[];
+  }) => Promise<boolean>;
+  onOpenEditEntrada: (entrada: Entrada) => void;
+  onSaveMerma: (params: {
+    product: Product;
+    mode: 'merma' | 'conteo';
+    qtyOrStock: number;
+    motivo: string;
+  }) => Promise<boolean>;
+  onOpenExpenseModal: (expense?: Expense) => void;
+  onDeleteExpense: (expense: Expense) => void;
+}
+
+const MERMA_REASONS = ['Caducado', 'Dañado / Roto', 'Derrame', 'Extravío'];
+
+export const InventarioView: React.FC<InventarioViewProps> = ({
+  business,
+  activeSubTab,
+  onChangeSubTab,
+  lowStockFilter,
+  onToggleLowStockFilter,
+  products,
+  categories,
+  entradas,
+  mermas,
+  expenses,
+  onOpenManageCategories,
+  onOpenProductModal,
+  onSaveLoteExisting,
+  onSaveLoteNewProduct,
+  onOpenEditEntrada,
+  onSaveMerma,
+  onOpenExpenseModal,
+  onDeleteExpense,
+}) => {
+  // Productos tab filters
+  const [prodSearch, setProdSearch] = useState('');
+  const [prodCatFilter, setProdCatFilter] = useState('Todas');
+
+  // Entradas form & filters
+  const [isNewProdMode, setIsNewProdMode] = useState(false);
+  const [loteProduct, setLoteProduct] = useState<Product | null>(null);
+  const [loteQty, setLoteQty] = useState('');
+  const [loteCost, setLoteCost] = useState('');
+  const [newName, setNewName] = useState('');
+  const [newBarcode, setNewBarcode] = useState('');
+  const [newCat, setNewCat] = useState(categories[0] || 'General');
+  const [newQty, setNewQty] = useState('');
+  const [newMin, setNewMin] = useState('5');
+  const [newCost, setNewCost] = useState('');
+  const [newPrice, setNewPrice] = useState('');
+  const [newUnlimited, setNewUnlimited] = useState(false);
+  const [newPrepared, setNewPrepared] = useState(false);
+  const [newAllowedIds, setNewAllowedIds] = useState<string[]>([]);
+  const [savingLote, setSavingLote] = useState(false);
+  const [loteFormError, setLoteFormError] = useState('');
+
+  const [entradasSearch, setEntradasSearch] = useState('');
+  const [entradasMonth, setEntradasMonth] = useState(() => new Date());
+  const [entradasDate, setEntradasDate] = useState('');
+
+  // Mermas form & filters
+  const [mermaProduct, setMermaProduct] = useState<Product | null>(null);
+  const [mermaMode, setMermaMode] = useState<'merma' | 'conteo'>('merma');
+  const [mermaQtyInput, setMermaQtyInput] = useState('');
+  const [mermaReason, setMermaReason] = useState('');
+  const [savingMerma, setSavingMerma] = useState(false);
+
+  const [mermasSearch, setMermasSearch] = useState('');
+  const [mermasMonth, setMermasMonth] = useState(() => new Date());
+  const [mermasDate, setMermasDate] = useState('');
+
+  // Gastos filters
+  const [gastosSearch, setGastosSearch] = useState('');
+  const [gastosCatFilter, setGastosCatFilter] = useState('Todas');
+  const [gastosMonth, setGastosMonth] = useState(() => new Date());
+  const [gastosDate, setGastosDate] = useState('');
+
+  // Filtered Productos
+  const filteredProducts = useMemo(() => {
+    const q = normalizeTxt(prodSearch.trim());
+    return products
+      .filter((p) => {
+        const matchSearch =
+          !q || normalizeTxt(p.nombre).includes(q) || normalizeTxt(p.codigo).includes(q);
+        const matchCat =
+          prodCatFilter === 'Todas' ||
+          normalizeTxt(p.categoria) === normalizeTxt(prodCatFilter);
+        const isLow =
+          !p.isRecipe &&
+          !isItemUnlimited(p) &&
+          Number(p.stockTotal || 0) <= Number(p.stockMinimo || 5);
+        const matchLow = !lowStockFilter || isLow;
+        return matchSearch && matchCat && matchLow;
+      })
+      .sort((a, b) => (a.nombre || '').localeCompare(b.nombre || ''));
+  }, [products, prodSearch, prodCatFilter, lowStockFilter]);
+
+  // Filtered Entradas
+  const filteredEntradas = useMemo(() => {
+    const q = normalizeTxt(entradasSearch.trim());
+    return entradas
+      .filter((e) => {
+        const dt = new Date(e.fecha);
+        const matchDate = entradasDate
+          ? getLocalDateKey(dt) === entradasDate
+          : dt.getMonth() === entradasMonth.getMonth() &&
+            dt.getFullYear() === entradasMonth.getFullYear();
+        if (!matchDate) return false;
+        if (!q) return true;
+        return (
+          normalizeTxt(e.productoNombre).includes(q) ||
+          dt.toLocaleDateString('es-MX').includes(entradasSearch.trim())
+        );
+      })
+      .sort((a, b) => new Date(b.fecha).getTime() - new Date(a.fecha).getTime());
+  }, [entradas, entradasSearch, entradasDate, entradasMonth]);
+
+  const entradasTotals = useMemo(() => {
+    return filteredEntradas.reduce(
+      (acc, e) => {
+        const qty = Number(e.cantidad || 0);
+        const cost = Number(e.costoUnitario ?? e.costo ?? 0);
+        const inv = Number(e.inversionTotal || 0) || qty * cost;
+        return { qty: acc.qty + qty, inv: acc.inv + inv };
+      },
+      { qty: 0, inv: 0 }
+    );
+  }, [filteredEntradas]);
+
+  const entradasByDay = useMemo(() => {
+    const groups: Array<{
+      dateKey: string;
+      dateLabel: string;
+      items: Entrada[];
+      dayQty: number;
+      dayInv: number;
+    }> = [];
+    const map: Record<string, (typeof groups)[number]> = {};
+
+    filteredEntradas.forEach((e) => {
+      const dateKey = getLocalDateKey(e.fecha) || 'sin-fecha';
+      if (!map[dateKey]) {
+        const dt = new Date(e.fecha);
+        const dateLabel = Number.isNaN(dt.getTime())
+          ? dateKey
+          : dt.toLocaleDateString('es-MX', {
+              weekday: 'short',
+              day: '2-digit',
+              month: 'short',
+              year: 'numeric',
+            });
+        const grp = { dateKey, dateLabel, items: [], dayQty: 0, dayInv: 0 };
+        map[dateKey] = grp;
+        groups.push(grp);
+      }
+      const cant = Number(e.cantidad || 0);
+      const cost = Number(e.costoUnitario ?? e.costo ?? 0);
+      const inv = Number(e.inversionTotal || 0) || cant * cost;
+      map[dateKey].items.push(e);
+      map[dateKey].dayQty += cant;
+      map[dateKey].dayInv += inv;
+    });
+    return groups;
+  }, [filteredEntradas]);
+
+  // Preview PEPS loss in Mermas
+  const mermaLossQty = useMemo(() => {
+    if (!mermaProduct) return 0;
+    const val = parseInt(mermaQtyInput, 10);
+    if (Number.isNaN(val)) return 0;
+    if (mermaMode === 'merma') return Math.max(0, val);
+    return Number(mermaProduct.stockTotal || 0) - Math.max(0, val);
+  }, [mermaProduct, mermaMode, mermaQtyInput]);
+
+  const mermaPreviewCost = useMemo(() => {
+    if (!mermaProduct || mermaLossQty <= 0) return 0;
+    return computePepsDeduction(mermaProduct, mermaLossQty, entradas).totalCost;
+  }, [mermaProduct, mermaLossQty, entradas]);
+
+  // Filtered Mermas
+  const filteredMermas = useMemo(() => {
+    const q = normalizeTxt(mermasSearch.trim());
+    return mermas
+      .filter((m) => {
+        const dt = new Date(m.fecha);
+        const matchDate = mermasDate
+          ? getLocalDateKey(dt) === mermasDate
+          : dt.getMonth() === mermasMonth.getMonth() &&
+            dt.getFullYear() === mermasMonth.getFullYear();
+        if (!matchDate) return false;
+        if (!q) return true;
+        return (
+          normalizeTxt(m.productoNombre).includes(q) ||
+          normalizeTxt(m.motivo).includes(q)
+        );
+      })
+      .sort((a, b) => new Date(b.fecha).getTime() - new Date(a.fecha).getTime());
+  }, [mermas, mermasSearch, mermasDate, mermasMonth]);
+
+  const mermasTotals = useMemo(
+    () =>
+      filteredMermas.reduce(
+        (acc, m) => ({
+          qty: acc.qty + Number(m.cantidadPerdida || 0),
+          cost: acc.cost + Number(m.costoTotalPerdida || 0),
+        }),
+        { qty: 0, cost: 0 }
+      ),
+    [filteredMermas]
+  );
+
+  const mermasByDay = useMemo(() => {
+    const groups: Array<{
+      dateKey: string;
+      dateLabel: string;
+      items: Merma[];
+      dayQty: number;
+      dayCost: number;
+    }> = [];
+    const map: Record<string, (typeof groups)[number]> = {};
+
+    filteredMermas.forEach((m) => {
+      const dateKey = getLocalDateKey(m.fecha) || 'sin-fecha';
+      if (!map[dateKey]) {
+        const dt = new Date(m.fecha);
+        const dateLabel = Number.isNaN(dt.getTime())
+          ? dateKey
+          : dt.toLocaleDateString('es-MX', {
+              weekday: 'short',
+              day: '2-digit',
+              month: 'short',
+              year: 'numeric',
+            });
+        const grp = { dateKey, dateLabel, items: [], dayQty: 0, dayCost: 0 };
+        map[dateKey] = grp;
+        groups.push(grp);
+      }
+      map[dateKey].items.push(m);
+      map[dateKey].dayQty += Number(m.cantidadPerdida || 0);
+      map[dateKey].dayCost += Number(m.costoTotalPerdida || 0);
+    });
+    return groups;
+  }, [filteredMermas]);
+
+  // Filtered Gastos
+  const filteredExpenses = useMemo(() => {
+    const q = normalizeTxt(gastosSearch.trim());
+    return expenses
+      .filter((g) => {
+        const dt = new Date(g.fecha);
+        const matchDate = gastosDate
+          ? getLocalDateKey(dt) === gastosDate
+          : dt.getMonth() === gastosMonth.getMonth() &&
+            dt.getFullYear() === gastosMonth.getFullYear();
+        if (!matchDate) return false;
+
+        const cat = g.categoria || 'Otros';
+        const matchCat =
+          gastosCatFilter === 'Todas' ||
+          normalizeTxt(cat) === normalizeTxt(gastosCatFilter);
+        if (!matchCat) return false;
+
+        if (!q) return true;
+        return normalizeTxt(g.concepto).includes(q) || normalizeTxt(cat).includes(q);
+      })
+      .sort((a, b) => new Date(b.fecha).getTime() - new Date(a.fecha).getTime());
+  }, [expenses, gastosSearch, gastosCatFilter, gastosDate, gastosMonth]);
+
+  const totalExpenses = useMemo(
+    () => filteredExpenses.reduce((acc, g) => acc + Number(g.monto || 0), 0),
+    [filteredExpenses]
+  );
+
+  const expensesByDay = useMemo(() => {
+    const groups: Array<{
+      dateKey: string;
+      dateLabel: string;
+      items: Expense[];
+      dayTotal: number;
+    }> = [];
+    const map: Record<string, (typeof groups)[number]> = {};
+
+    filteredExpenses.forEach((g) => {
+      const dateKey = getLocalDateKey(g.fecha) || 'sin-fecha';
+      if (!map[dateKey]) {
+        const dt = new Date(g.fecha);
+        const dateLabel = Number.isNaN(dt.getTime())
+          ? dateKey
+          : dt.toLocaleDateString('es-MX', {
+              weekday: 'short',
+              day: '2-digit',
+              month: 'short',
+              year: 'numeric',
+            });
+        const grp = { dateKey, dateLabel, items: [], dayTotal: 0 };
+        map[dateKey] = grp;
+        groups.push(grp);
+      }
+      map[dateKey].items.push(g);
+      map[dateKey].dayTotal += Number(g.monto || 0);
+    });
+    return groups;
+  }, [filteredExpenses]);
+
+  const resetLoteForm = () => {
+    setLoteProduct(null);
+    setLoteQty('');
+    setLoteCost('');
+    setNewName('');
+    setNewBarcode('');
+    setNewCat(categories[0] || 'General');
+    setNewQty('');
+    setNewMin('5');
+    setNewCost('');
+    setNewPrice('');
+    setNewUnlimited(false);
+    setNewPrepared(false);
+    setNewAllowedIds([]);
+  };
+
+  const handleSubmitLote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingLote) return;
+    setLoteFormError('');
+
+    if (isNewProdMode) {
+      if (!newName.trim() || !(parseFloat(newPrice || '0') > 0)) {
+        setLoteFormError('Ingresa el nombre del producto y un precio de venta mayor a $0.');
+        return;
+      }
+    } else {
+      if (!loteProduct) {
+        setLoteFormError('Selecciona un producto de la lista desplegable primero.');
+        return;
+      }
+      if (!(parseInt(loteQty || '0', 10) > 0)) {
+        setLoteFormError('Ingresa una cantidad de piezas mayor a 0.');
+        return;
+      }
+    }
+
+    setSavingLote(true);
+    try {
+      let ok = false;
+      if (isNewProdMode) {
+        ok = await onSaveLoteNewProduct({
+          nombre: newName.trim(),
+          codigo: newBarcode.trim(),
+          categoria: newCat || categories[0] || 'General',
+          qty: newUnlimited ? 999999 : parseInt(newQty || '0', 10),
+          stockMinimo: newUnlimited ? 5 : parseInt(newMin || '5', 10),
+          cost: parseFloat(newCost || '0'),
+          price: parseFloat(newPrice || '0'),
+          isUnlimited: newUnlimited,
+          isPrepared: newPrepared,
+          allowedOptionIds: newPrepared ? newAllowedIds : [],
+        });
+      } else if (loteProduct) {
+        ok = await onSaveLoteExisting({
+          productId: loteProduct.id,
+          qty: parseInt(loteQty || '0', 10),
+          cost: parseFloat(loteCost || '0'),
+        });
+      }
+      if (ok) resetLoteForm();
+    } finally {
+      setSavingLote(false);
+    }
+  };
+
+  const handleSubmitMerma = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mermaProduct || savingMerma) return;
+    setSavingMerma(true);
+    try {
+      const ok = await onSaveMerma({
+        product: mermaProduct,
+        mode: mermaMode,
+        qtyOrStock: parseInt(mermaQtyInput || '0', 10),
+        motivo: mermaReason.trim(),
+      });
+      if (ok) {
+        setMermaProduct(null);
+        setMermaQtyInput('');
+        setMermaReason('');
+      }
+    } finally {
+      setSavingMerma(false);
+    }
+  };
+
+  const baseProductsForPrepared = useMemo(
+    () => products.filter((p) => !p.isRecipe && !isItemPrepared(p)),
+    [products]
+  );
+
+  const subTabs: Array<{ id: InvSubTab; label: string }> = [
+    { id: 'prodList', label: 'Productos' },
+    { id: 'lotes', label: 'Entradas' },
+    { id: 'ajustes', label: 'Mermas' },
+    { id: 'gastos', label: 'Gastos' },
+  ];
+
+  return (
+    <section className="flex-1 space-y-4 overflow-y-auto p-3 sm:p-6">
+      <div className="flex flex-col justify-between gap-3 border-b border-slate-800 pb-3 sm:flex-row sm:items-center">
+        <h2 className="font-display text-lg font-bold text-white sm:text-xl">Inventarios</h2>
+        <div className="flex gap-1 overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900 p-1">
+          {subTabs.map((st) => (
+            <button
+              key={st.id}
+              type="button"
+              onClick={() => onChangeSubTab(st.id)}
+              className={`min-h-[38px] rounded-xl px-3.5 text-xs font-bold transition-colors whitespace-nowrap ${
+                activeSubTab === st.id
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              {st.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* SUBTAB 1: PRODUCTOS */}
+      {activeSubTab === 'prodList' && (
+        <div className="space-y-4">
+          <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-wrap items-center gap-2">
+              <SearchBar
+                value={prodSearch}
+                onChange={setProdSearch}
+                placeholder="Buscar producto o código..."
+                className="w-full sm:w-64"
+              />
+              <select
+                value={prodCatFilter}
+                onChange={(e) => setProdCatFilter(e.target.value)}
+                className="h-11 rounded-2xl border border-slate-800 bg-slate-900 px-3 text-xs font-semibold text-slate-200 focus:border-indigo-500 focus:outline-none"
+              >
+                <option value="Todas">Cat: Todas</option>
+                {categories.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => onToggleLowStockFilter(!lowStockFilter)}
+                className={`flex h-11 items-center gap-1.5 rounded-2xl border px-3.5 text-xs font-bold transition-colors whitespace-nowrap ${
+                  lowStockFilter
+                    ? 'border-rose-500 bg-rose-600 text-white'
+                    : 'border-rose-500/30 bg-slate-900 text-rose-400 hover:bg-rose-500/10'
+                }`}
+              >
+                <AlertTriangle className="h-3.5 w-3.5" />
+                <span>A Surtir</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={onOpenManageCategories}
+                className="flex h-11 items-center gap-1.5 rounded-2xl border border-slate-700 bg-slate-900 px-3 text-xs font-bold text-slate-200 hover:bg-slate-800 whitespace-nowrap"
+              >
+                <Tags className="h-3.5 w-3.5 text-indigo-400" />
+                <span>Categorías</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => exportInventoryCSV(products, business)}
+                className="flex h-11 items-center gap-1.5 rounded-2xl border border-emerald-500/40 bg-emerald-950/60 px-3 text-xs font-bold text-emerald-300 hover:bg-emerald-900/60 whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>CSV</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenProductModal()}
+                className="flex h-11 items-center gap-1.5 rounded-2xl bg-indigo-600 px-4 text-xs font-bold text-white hover:bg-indigo-500 whitespace-nowrap"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Producto</span>
+              </button>
+            </div>
+          </div>
+
+          {filteredProducts.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-800 py-12 text-center text-sm text-slate-500">
+              No hay productos para mostrar.
+            </div>
+          ) : (
+            <>
+              {/* Mobile Cards */}
+              <div className="space-y-2 md:hidden">
+                {filteredProducts.map((p) => {
+                  const unlim = isItemUnlimited(p);
+                  const low = !unlim && (p.stockTotal || 0) <= (p.stockMinimo || 5);
+                  return (
+                    <div
+                      key={p.id}
+                      className="flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-900 p-3.5"
+                    >
+                      <div className="min-w-0 flex-1 pr-2">
+                        <p className="truncate text-sm font-bold text-white">{p.nombre}</p>
+                        <p className="mt-0.5 text-xs text-slate-400">
+                          {p.categoria || 'General'} ·{' '}
+                          {unlim ? (
+                            <span className="font-semibold text-amber-400">Ilimitado</span>
+                          ) : (
+                            <span className={`font-mono font-bold tabular-nums ${low ? 'text-rose-400' : 'text-slate-200'}`}>
+                              {p.stockTotal || 0} pzs (mín {p.stockMinimo || 5})
+                            </span>
+                          )}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2.5">
+                        <span className="font-mono text-sm font-bold text-indigo-400 tabular-nums">
+                          {formatCurrency(getSalePrice(p))}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onOpenProductModal(p.id)}
+                          aria-label="Editar producto"
+                          className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-800 text-indigo-400 hover:bg-slate-700"
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900 md:block">
+                <table className="w-full text-left text-xs sm:text-sm">
+                  <thead className="border-b border-slate-800 bg-slate-950/60 text-xs text-slate-400">
+                    <tr>
+                      <th className="p-3">Producto / Categoría</th>
+                      <th className="p-3">Stock / Mínimo</th>
+                      <th className="p-3 text-right">Costo</th>
+                      <th className="p-3 text-right">Venta</th>
+                      <th className="p-3 text-center">Editar</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800 text-slate-200">
+                    {filteredProducts.map((p) => {
+                      const unlim = isItemUnlimited(p);
+                      const low = !unlim && (p.stockTotal || 0) <= (p.stockMinimo || 5);
+                      return (
+                        <tr key={p.id} className="hover:bg-slate-800/40">
+                          <td className="p-3">
+                            <span className="block font-bold text-white">{p.nombre}</span>
+                            <span className="text-xs text-slate-400">
+                              {p.categoria || 'General'}
+                              {p.codigo ? ` · ${p.codigo}` : ''}
+                            </span>
+                          </td>
+                          <td className="p-3 font-mono text-xs tabular-nums">
+                            {unlim ? (
+                              <span className="inline-flex items-center gap-1 font-bold text-amber-400">
+                                <InfinityIcon className="h-3.5 w-3.5" /> Ilimitado
+                              </span>
+                            ) : (
+                              <span className={low ? 'font-bold text-rose-400' : 'text-slate-200'}>
+                                {p.stockTotal || 0} pzs (mín {p.stockMinimo || 5})
+                              </span>
+                            )}
+                          </td>
+                          <td className="p-3 text-right font-mono text-xs text-slate-400 tabular-nums">
+                            {formatCurrency(getCostPrice(p))}
+                          </td>
+                          <td className="p-3 text-right font-mono font-bold text-indigo-400 tabular-nums">
+                            {formatCurrency(getSalePrice(p))}
+                          </td>
+                          <td className="p-3 text-center">
+                            <button
+                              type="button"
+                              onClick={() => onOpenProductModal(p.id)}
+                              className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-slate-800 text-indigo-400 hover:bg-slate-700"
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* SUBTAB 2: ENTRADAS (LOTES PEPS) */}
+      {activeSubTab === 'lotes' && (
+        <div className="space-y-6">
+          <form
+            onSubmit={handleSubmitLote}
+            className="max-w-lg space-y-3 rounded-3xl border border-slate-800 bg-slate-900 p-4 sm:p-5"
+          >
+            <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+              <h3 className="font-display text-sm font-bold text-indigo-400">
+                Registrar Entrada (Lote PEPS)
+              </h3>
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-emerald-400">
+                <input
+                  type="checkbox"
+                  checked={isNewProdMode}
+                  onChange={(e) => setIsNewProdMode(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-700 bg-slate-950 accent-emerald-500"
+                />
+                <span>¿Producto nuevo?</span>
+              </label>
+            </div>
+
+            {!isNewProdMode ? (
+              <div className="space-y-3">
+                <ProductAutocomplete
+                  products={products}
+                  selectedProductId={loteProduct?.id || ''}
+                  onSelect={(prod) => {
+                    setLoteProduct(prod);
+                    if (prod) {
+                      const c = getCostPrice(prod);
+                      setLoteCost(c > 0 ? String(c) : '');
+                    } else {
+                      setLoteCost('');
+                    }
+                  }}
+                  placeholder="Buscar producto existente..."
+                />
+                <div className="grid grid-cols-2 gap-2.5">
+                  <input
+                    type="number"
+                    min="1"
+                    value={loteQty}
+                    onChange={(e) => setLoteQty(e.target.value)}
+                    placeholder="Piezas que entran"
+                    className="h-11 rounded-2xl border border-slate-800 bg-slate-950 px-3 font-mono text-sm font-bold text-emerald-400 focus:border-indigo-500 focus:outline-none"
+                  />
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={loteCost}
+                    onChange={(e) => setLoteCost(e.target.value)}
+                    placeholder="Costo unitario ($)"
+                    className="h-11 rounded-2xl border border-slate-800 bg-slate-950 px-3 font-mono text-sm text-white focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <input
+                  type="text"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="Nombre del producto *"
+                  className="h-11 w-full rounded-2xl border border-slate-800 bg-slate-950 px-3 text-sm text-white focus:border-indigo-500 focus:outline-none"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={newBarcode}
+                    onChange={(e) => setNewBarcode(e.target.value)}
+                    placeholder="Código de barras"
+                    className="h-11 rounded-2xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-indigo-500 focus:outline-none"
+                  />
+                  <select
+                    value={newCat}
+                    onChange={(e) => setNewCat(e.target.value)}
+                    className="h-11 rounded-2xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-indigo-500 focus:outline-none"
+                  >
+                    {categories.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {!newUnlimited && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="number"
+                      min="1"
+                      value={newQty}
+                      onChange={(e) => setNewQty(e.target.value)}
+                      placeholder="Piezas entran *"
+                      className="h-11 rounded-2xl border border-slate-800 bg-slate-950 px-3 font-mono text-sm font-bold text-emerald-400 focus:border-indigo-500 focus:outline-none"
+                    />
+                    <input
+                      type="number"
+                      min="1"
+                      value={newMin}
+                      onChange={(e) => setNewMin(e.target.value)}
+                      placeholder="Stock mínimo"
+                      className="h-11 rounded-2xl border border-slate-800 bg-slate-950 px-3 font-mono text-sm text-white focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                )}
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={newCost}
+                    onChange={(e) => setNewCost(e.target.value)}
+                    placeholder="Costo ($)"
+                    className="h-11 rounded-2xl border border-slate-800 bg-slate-950 px-3 font-mono text-sm text-white focus:border-indigo-500 focus:outline-none"
+                  />
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={newPrice}
+                    onChange={(e) => setNewPrice(e.target.value)}
+                    placeholder="Venta ($) *"
+                    className="h-11 rounded-2xl border border-slate-800 bg-slate-950 px-3 font-mono text-sm font-bold text-indigo-400 focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+                <div className="flex gap-5 border-t border-slate-800 pt-2">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-amber-400">
+                    <input
+                      type="checkbox"
+                      checked={newUnlimited}
+                      onChange={(e) => setNewUnlimited(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-700 bg-slate-950 accent-amber-500"
+                    />
+                    <span>Ilimitado</span>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-indigo-400">
+                    <input
+                      type="checkbox"
+                      checked={newPrepared}
+                      onChange={(e) => setNewPrepared(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-700 bg-slate-950 accent-indigo-500"
+                    />
+                    <span>Preparado</span>
+                  </label>
+                </div>
+
+                {newPrepared && (
+                  <div className="space-y-1.5 rounded-2xl border border-slate-800 bg-slate-950 p-3">
+                    <span className="block text-[11px] font-semibold text-slate-300">
+                      Opciones base permitidas:
+                    </span>
+                    <div className="max-h-28 space-y-1 overflow-y-auto">
+                      {baseProductsForPrepared.map((bp) => (
+                        <label
+                          key={bp.id}
+                          className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-xs text-slate-200 hover:bg-slate-900"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={newAllowedIds.includes(bp.id)}
+                            onChange={(e) =>
+                              setNewAllowedIds((prev) =>
+                                e.target.checked
+                                  ? [...prev, bp.id]
+                                  : prev.filter((id) => id !== bp.id)
+                              )
+                            }
+                            className="h-3.5 w-3.5 accent-indigo-500"
+                          />
+                          <span>{bp.nombre}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {loteFormError && (
+              <p className="rounded-xl border border-rose-500/40 bg-rose-950/30 px-3 py-2 text-xs font-semibold text-rose-300">
+                {loteFormError}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={savingLote}
+              className="min-h-[46px] w-full rounded-2xl bg-indigo-600 text-xs font-bold text-white transition-colors hover:bg-indigo-500 disabled:opacity-50"
+            >
+              {savingLote ? 'Guardando...' : 'Registrar Entrada'}
+            </button>
+          </form>
+
+          {/* Entradas History with Daily Grouping & Subtotals */}
+          <div className="space-y-3 border-t border-slate-800 pt-4">
+            <div className="flex flex-col justify-between gap-2.5 sm:flex-row sm:items-center">
+              <div>
+                <h3 className="font-display text-sm font-bold text-indigo-400">
+                  Historial de Lotes (PEPS)
+                </h3>
+                <p className="text-xs text-slate-400">
+                  +{entradasTotals.qty} pzs ·{' '}
+                  <span className="font-mono font-bold text-indigo-300 tabular-nums">
+                    {formatCurrency(entradasTotals.inv)}
+                  </span>
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <SearchBar
+                  value={entradasSearch}
+                  onChange={setEntradasSearch}
+                  placeholder="Buscar entrada..."
+                  className="w-full sm:w-52"
+                />
+                <div className="flex h-11 items-center gap-1 rounded-2xl border border-slate-800 bg-slate-900 px-2">
+                  <button
+                    type="button"
+                    onClick={() => setEntradasDate(getLocalDateKey(new Date()))}
+                    className={`h-8 rounded-lg px-2 text-xs font-bold transition-colors ${
+                      entradasDate === getLocalDateKey(new Date())
+                        ? 'bg-indigo-600 text-white'
+                        : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                    }`}
+                  >
+                    Hoy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEntradasDate('');
+                      setEntradasMonth(
+                        (p) => new Date(p.getFullYear(), p.getMonth() - 1, 1)
+                      );
+                    }}
+                    className="flex h-8 w-8 items-center justify-center rounded-lg text-indigo-400 hover:bg-slate-800"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  <span className="w-20 text-center text-xs font-bold text-slate-200">
+                    {MONTH_NAMES[entradasMonth.getMonth()].slice(0, 3)}{' '}
+                    {entradasMonth.getFullYear()}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEntradasDate('');
+                      setEntradasMonth(
+                        (p) => new Date(p.getFullYear(), p.getMonth() + 1, 1)
+                      );
+                    }}
+                    className="flex h-8 w-8 items-center justify-center rounded-lg text-indigo-400 hover:bg-slate-800"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                  <input
+                    type="date"
+                    value={entradasDate}
+                    onChange={(e) => setEntradasDate(e.target.value)}
+                    className="ml-1 h-8 rounded-lg border border-slate-800 bg-slate-950 px-2 text-xs text-slate-200"
+                  />
+                  {entradasDate && (
+                    <button
+                      type="button"
+                      onClick={() => setEntradasDate('')}
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-rose-400 hover:bg-slate-800"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {entradasByDay.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-800 py-10 text-center text-sm text-slate-500">
+                Sin entradas en este período.
+              </div>
+            ) : (
+              <>
+                {/* Mobile Daily Grouped Cards */}
+                <div className="space-y-3 md:hidden">
+                  {entradasByDay.map((grp) => (
+                    <div
+                      key={grp.dateKey}
+                      className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900"
+                    >
+                      <div className="flex items-center justify-between border-b border-slate-800 bg-slate-950/80 px-3.5 py-2">
+                        <span className="text-xs font-bold capitalize text-indigo-300">
+                          {grp.dateLabel}
+                        </span>
+                        <span className="font-mono text-xs font-bold text-indigo-300 tabular-nums">
+                          +{grp.dayQty} pzs · {formatCurrency(grp.dayInv)}
+                        </span>
+                      </div>
+                      <div className="divide-y divide-slate-800">
+                        {grp.items.map((e) => {
+                          const cant = Number(e.cantidad || 0);
+                          const rem =
+                            e.cantidadRestante !== undefined ? Number(e.cantidadRestante) : cant;
+                          const cost = Number(e.costoUnitario ?? e.costo ?? 0);
+                          const inv = Number(e.inversionTotal || 0) || cant * cost;
+                          const dt = new Date(e.fecha);
+                          return (
+                            <div
+                              key={e.id}
+                              className="flex items-center justify-between gap-2 p-3"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-sm font-bold text-white">
+                                  {e.productoNombre}
+                                </p>
+                                <p className="mt-0.5 font-mono text-[11px] text-slate-400 tabular-nums">
+                                  {dt.toLocaleTimeString('es-MX', {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })}{' '}
+                                  · +{cant} pzs (disp {rem}) · {formatCurrency(cost)}/u
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono text-sm font-bold text-indigo-400 tabular-nums">
+                                  {formatCurrency(inv)}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenEditEntrada(e)}
+                                  className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-800 text-indigo-400"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div className="flex items-center justify-between border-t border-indigo-500/20 bg-indigo-950/25 px-3.5 py-2 text-xs">
+                        <span className="font-semibold text-slate-300">Subtotal del día</span>
+                        <span className="font-mono font-bold text-indigo-300 tabular-nums">
+                          {formatCurrency(grp.dayInv)}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                  <div className="flex items-center justify-between rounded-2xl border border-emerald-500/35 bg-emerald-950/20 p-3.5">
+                    <div>
+                      <span className="block text-xs font-bold text-emerald-400">
+                        Gran Total Invertido
+                      </span>
+                      <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                        +{entradasTotals.qty} piezas en período
+                      </span>
+                    </div>
+                    <span className="font-mono text-base font-extrabold text-emerald-400 tabular-nums">
+                      {formatCurrency(entradasTotals.inv)}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Desktop Table with Daily Subtotals & Grand Total Footer */}
+                <div className="hidden overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900 md:block">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-slate-800 bg-slate-950/60 text-slate-400">
+                      <tr>
+                        <th className="p-3">Hora</th>
+                        <th className="p-3">Producto</th>
+                        <th className="p-3 text-center">Ingreso / Restante PEPS</th>
+                        <th className="p-3 text-right">Costo</th>
+                        <th className="p-3 text-right">Inversión</th>
+                        <th className="p-3 text-center">Editar</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800 text-slate-200">
+                      {entradasByDay.map((grp) => (
+                        <React.Fragment key={grp.dateKey}>
+                          <tr className="bg-slate-950/85">
+                            <td colSpan={6} className="px-3 py-2 text-xs font-bold capitalize text-indigo-300">
+                              Fecha: {grp.dateLabel}
+                            </td>
+                          </tr>
+                          {grp.items.map((e) => {
+                            const cant = Number(e.cantidad || 0);
+                            const rem =
+                              e.cantidadRestante !== undefined ? Number(e.cantidadRestante) : cant;
+                            const cost = Number(e.costoUnitario ?? e.costo ?? 0);
+                            const inv = Number(e.inversionTotal || 0) || cant * cost;
+                            const dt = new Date(e.fecha);
+                            return (
+                              <tr key={e.id} className="hover:bg-slate-800/40">
+                                <td className="p-3 font-mono text-slate-400 tabular-nums">
+                                  {dt.toLocaleTimeString('es-MX', {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })}
+                                </td>
+                                <td className="p-3 font-bold text-white">{e.productoNombre}</td>
+                                <td className="p-3 text-center font-mono tabular-nums">
+                                  <span className="font-bold text-emerald-400">+{cant}</span>
+                                  <span className="text-slate-500"> · disp </span>
+                                  <span className={rem > 0 ? 'font-bold text-indigo-300' : 'text-slate-500'}>
+                                    {rem}
+                                  </span>
+                                </td>
+                                <td className="p-3 text-right font-mono tabular-nums">
+                                  {formatCurrency(cost)}
+                                </td>
+                                <td className="p-3 text-right font-mono font-bold text-indigo-400 tabular-nums">
+                                  {formatCurrency(inv)}
+                                </td>
+                                <td className="p-3 text-center">
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenEditEntrada(e)}
+                                    className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-slate-800 text-indigo-400 hover:bg-slate-700"
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" />
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                          <tr className="border-b-2 border-slate-800 bg-indigo-950/25">
+                            <td colSpan={2} className="px-3 py-2 text-right font-semibold text-slate-300">
+                              Subtotal invertido del día:
+                            </td>
+                            <td className="px-3 py-2 text-center font-mono font-bold text-emerald-300 tabular-nums">
+                              +{grp.dayQty} pzs
+                            </td>
+                            <td className="px-3 py-2" />
+                            <td className="px-3 py-2 text-right font-mono font-bold text-indigo-300 tabular-nums">
+                              {formatCurrency(grp.dayInv)}
+                            </td>
+                            <td className="px-3 py-2" />
+                          </tr>
+                        </React.Fragment>
+                      ))}
+                    </tbody>
+                    <tfoot className="border-t-2 border-emerald-500/30 bg-emerald-950/20">
+                      <tr>
+                        <td colSpan={2} className="p-3 text-right text-xs font-bold text-emerald-300">
+                          Gran Total Invertido:
+                        </td>
+                        <td className="p-3 text-center font-mono text-xs font-bold text-emerald-300 tabular-nums">
+                          +{entradasTotals.qty} pzs
+                        </td>
+                        <td className="p-3" />
+                        <td className="p-3 text-right font-mono text-sm font-extrabold text-emerald-400 tabular-nums">
+                          {formatCurrency(entradasTotals.inv)}
+                        </td>
+                        <td className="p-3" />
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* SUBTAB 3: MERMAS */}
+      {activeSubTab === 'ajustes' && (
+        <div className="space-y-6">
+          <form
+            onSubmit={handleSubmitMerma}
+            className="max-w-lg space-y-3 rounded-3xl border border-slate-800 bg-slate-900 p-4 sm:p-5"
+          >
+            <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+              <h3 className="font-display text-sm font-bold text-amber-400">
+                Mermas y Ajuste Físico
+              </h3>
+              <div className="flex gap-1 rounded-xl border border-slate-800 bg-slate-950 p-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMermaMode('merma');
+                    setMermaQtyInput('');
+                  }}
+                  className={`rounded-lg px-2.5 py-1 font-semibold transition-colors ${
+                    mermaMode === 'merma'
+                      ? 'bg-amber-600 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Merma
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMermaMode('conteo');
+                    setMermaQtyInput(
+                      mermaProduct ? String(mermaProduct.stockTotal || 0) : ''
+                    );
+                  }}
+                  className={`rounded-lg px-2.5 py-1 font-semibold transition-colors ${
+                    mermaMode === 'conteo'
+                      ? 'bg-amber-600 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Conteo físico
+                </button>
+              </div>
+            </div>
+
+            <ProductAutocomplete
+              products={products}
+              selectedProductId={mermaProduct?.id || ''}
+              onSelect={(prod) => {
+                setMermaProduct(prod);
+                if (prod && mermaMode === 'conteo') {
+                  setMermaQtyInput(String(prod.stockTotal || 0));
+                } else {
+                  setMermaQtyInput('');
+                }
+              }}
+              placeholder="Buscar producto dañado o a ajustar..."
+            />
+
+            {mermaProduct && (
+              <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs">
+                <span className="text-slate-400">Stock actual en sistema</span>
+                <span className="font-mono font-bold text-white tabular-nums">
+                  {mermaProduct.stockTotal || 0} pzs
+                </span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <input
+                type="number"
+                min={mermaMode === 'merma' ? '1' : '0'}
+                value={mermaQtyInput}
+                onChange={(e) => setMermaQtyInput(e.target.value)}
+                placeholder={mermaMode === 'merma' ? 'Piezas dañadas' : 'Stock físico real'}
+                className="h-11 rounded-2xl border border-slate-800 bg-slate-950 px-3 font-mono text-sm font-bold text-amber-400 focus:border-amber-500 focus:outline-none"
+              />
+              <input
+                type="text"
+                value={mermaReason}
+                onChange={(e) => setMermaReason(e.target.value)}
+                placeholder="Motivo de pérdida *"
+                className="h-11 rounded-2xl border border-slate-800 bg-slate-950 px-3 text-sm text-white focus:border-amber-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {MERMA_REASONS.map((reason) => (
+                <button
+                  key={reason}
+                  type="button"
+                  onClick={() => setMermaReason(reason)}
+                  className={`min-h-[34px] rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                    mermaReason === reason
+                      ? 'border-amber-500 bg-amber-600/20 text-amber-300'
+                      : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {reason}
+                </button>
+              ))}
+            </div>
+
+            {mermaProduct && mermaLossQty > 0 && (
+              <div className="flex items-center justify-between rounded-xl border border-rose-500/30 bg-rose-950/20 px-3 py-2 text-xs">
+                <span className="text-rose-300">Pérdida estimada PEPS</span>
+                <span className="font-mono font-bold text-rose-400 tabular-nums">
+                  -{mermaLossQty} pzs · {formatCurrency(mermaPreviewCost)}
+                </span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={savingMerma || !mermaProduct}
+              className="min-h-[46px] w-full rounded-2xl bg-amber-600 text-xs font-bold text-white transition-colors hover:bg-amber-500 disabled:opacity-40"
+            >
+              {savingMerma ? 'Aplicando...' : 'Aplicar Merma (NIP)'}
+            </button>
+          </form>
+
+          {/* Mermas History with Daily Grouping & Subtotals */}
+          <div className="space-y-3 border-t border-slate-800 pt-4">
+            <div className="flex flex-col justify-between gap-2.5 sm:flex-row sm:items-center">
+              <div>
+                <h3 className="font-display text-sm font-bold text-amber-400">
+                  Historial de Mermas
+                </h3>
+                <p className="text-xs text-slate-400">
+                  {mermasTotals.qty > 0 ? `-${mermasTotals.qty}` : `+${Math.abs(mermasTotals.qty)}`} pzs ·{' '}
+                  <span className="font-mono font-bold text-rose-400 tabular-nums">
+                    {formatCurrency(Math.abs(mermasTotals.cost))}
+                  </span>
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <SearchBar
+                  value={mermasSearch}
+                  onChange={setMermasSearch}
+                  placeholder="Buscar merma..."
+                  className="w-full sm:w-52"
+                />
+                <div className="flex h-11 items-center gap-1 rounded-2xl border border-slate-800 bg-slate-900 px-2">
+                  <button
+                    type="button"
+                    onClick={() => setMermasDate(getLocalDateKey(new Date()))}
+                    className={`h-8 rounded-lg px-2 text-xs font-bold transition-colors ${
+                      mermasDate === getLocalDateKey(new Date())
+                        ? 'bg-amber-600 text-white'
+                        : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                    }`}
+                  >
+                    Hoy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMermasDate('');
+                      setMermasMonth(
+                        (p) => new Date(p.getFullYear(), p.getMonth() - 1, 1)
+                      );
+                    }}
+                    className="flex h-8 w-8 items-center justify-center rounded-lg text-amber-400 hover:bg-slate-800"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  <span className="w-20 text-center text-xs font-bold text-slate-200">
+                    {MONTH_NAMES[mermasMonth.getMonth()].slice(0, 3)}{' '}
+                    {mermasMonth.getFullYear()}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMermasDate('');
+                      setMermasMonth(
+                        (p) => new Date(p.getFullYear(), p.getMonth() + 1, 1)
+                      );
+                    }}
+                    className="flex h-8 w-8 items-center justify-center rounded-lg text-amber-400 hover:bg-slate-800"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                  <input
+                    type="date"
+                    value={mermasDate}
+                    onChange={(e) => setMermasDate(e.target.value)}
+                    className="ml-1 h-8 rounded-lg border border-slate-800 bg-slate-950 px-2 text-xs text-slate-200"
+                  />
+                  {mermasDate && (
+                    <button
+                      type="button"
+                      onClick={() => setMermasDate('')}
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-rose-400 hover:bg-slate-800"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {mermasByDay.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-800 py-10 text-center text-sm text-slate-500">
+                Sin mermas en este período.
+              </div>
+            ) : (
+              <>
+                {/* Mobile Daily Grouped Cards */}
+                <div className="space-y-3 md:hidden">
+                  {mermasByDay.map((grp) => (
+                    <div
+                      key={grp.dateKey}
+                      className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900"
+                    >
+                      <div className="flex items-center justify-between border-b border-slate-800 bg-slate-950/80 px-3.5 py-2">
+                        <span className="text-xs font-bold capitalize text-amber-300">
+                          {grp.dateLabel}
+                        </span>
+                        <span className="font-mono text-xs font-bold text-rose-400 tabular-nums">
+                          {grp.dayQty > 0 ? `-${grp.dayQty}` : `+${Math.abs(grp.dayQty)}`} pzs ·{' '}
+                          {formatCurrency(Math.abs(grp.dayCost))}
+                        </span>
+                      </div>
+                      <div className="divide-y divide-slate-800">
+                        {grp.items.map((m) => {
+                          const loss = m.cantidadPerdida > 0;
+                          const dt = new Date(m.fecha);
+                          return (
+                            <div
+                              key={m.id}
+                              className="flex items-center justify-between gap-2 p-3"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-sm font-bold text-white">
+                                  {m.productoNombre}
+                                </p>
+                                <p className="mt-0.5 text-[11px] text-slate-400">
+                                  {dt.toLocaleTimeString('es-MX', {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })}{' '}
+                                  · {m.motivo}
+                                </p>
+                              </div>
+                              <div className="text-right font-mono tabular-nums">
+                                <span
+                                  className={`block text-xs font-bold ${
+                                    loss ? 'text-rose-400' : 'text-emerald-400'
+                                  }`}
+                                >
+                                  {loss ? '-' : '+'}
+                                  {Math.abs(m.cantidadPerdida)} pzs
+                                </span>
+                                <span
+                                  className={`text-xs font-bold ${
+                                    loss ? 'text-rose-400' : 'text-emerald-400'
+                                  }`}
+                                >
+                                  {formatCurrency(Math.abs(m.costoTotalPerdida || 0))}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div className="flex items-center justify-between border-t border-amber-500/20 bg-amber-950/20 px-3.5 py-2 text-xs">
+                        <span className="font-semibold text-slate-300">Subtotal del día</span>
+                        <span className="font-mono font-bold text-amber-300 tabular-nums">
+                          {formatCurrency(Math.abs(grp.dayCost))}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                  <div className="flex items-center justify-between rounded-2xl border border-rose-500/35 bg-rose-950/20 p-3.5">
+                    <div>
+                      <span className="block text-xs font-bold text-rose-400">
+                        Gran Total Mermas
+                      </span>
+                      <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                        {mermasTotals.qty > 0
+                          ? `-${mermasTotals.qty}`
+                          : `+${Math.abs(mermasTotals.qty)}`}{' '}
+                        piezas en período
+                      </span>
+                    </div>
+                    <span className="font-mono text-base font-extrabold text-rose-400 tabular-nums">
+                      {formatCurrency(Math.abs(mermasTotals.cost))}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Desktop Table with Daily Subtotals & Grand Total Footer */}
+                <div className="hidden overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900 md:block">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-slate-800 bg-slate-950/60 text-slate-400">
+                      <tr>
+                        <th className="p-3">Hora</th>
+                        <th className="p-3">Producto</th>
+                        <th className="p-3">Motivo</th>
+                        <th className="p-3 text-center">Piezas</th>
+                        <th className="p-3 text-right">Impacto</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800 text-slate-200">
+                      {mermasByDay.map((grp) => (
+                        <React.Fragment key={grp.dateKey}>
+                          <tr className="bg-slate-950/85">
+                            <td colSpan={5} className="px-3 py-2 text-xs font-bold capitalize text-amber-300">
+                              Fecha: {grp.dateLabel}
+                            </td>
+                          </tr>
+                          {grp.items.map((m) => {
+                            const loss = m.cantidadPerdida > 0;
+                            const dt = new Date(m.fecha);
+                            return (
+                              <tr key={m.id} className="hover:bg-slate-800/40">
+                                <td className="p-3 font-mono text-slate-400 tabular-nums">
+                                  {dt.toLocaleTimeString('es-MX', {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })}
+                                </td>
+                                <td className="p-3 font-bold text-white">{m.productoNombre}</td>
+                                <td className="p-3 text-slate-300">{m.motivo}</td>
+                                <td
+                                  className={`p-3 text-center font-mono font-bold tabular-nums ${
+                                    loss ? 'text-rose-400' : 'text-emerald-400'
+                                  }`}
+                                >
+                                  {loss ? '-' : '+'}
+                                  {Math.abs(m.cantidadPerdida)}
+                                </td>
+                                <td
+                                  className={`p-3 text-right font-mono font-bold tabular-nums ${
+                                    loss ? 'text-rose-400' : 'text-emerald-400'
+                                  }`}
+                                >
+                                  {formatCurrency(Math.abs(m.costoTotalPerdida || 0))}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                          <tr className="border-b-2 border-slate-800 bg-amber-950/20">
+                            <td colSpan={3} className="px-3 py-2 text-right font-semibold text-slate-300">
+                              Subtotal merma del día:
+                            </td>
+                            <td className="px-3 py-2 text-center font-mono font-bold text-amber-300 tabular-nums">
+                              {grp.dayQty > 0 ? `-${grp.dayQty}` : `+${Math.abs(grp.dayQty)}`} pzs
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono font-bold text-rose-400 tabular-nums">
+                              {formatCurrency(Math.abs(grp.dayCost))}
+                            </td>
+                          </tr>
+                        </React.Fragment>
+                      ))}
+                    </tbody>
+                    <tfoot className="border-t-2 border-rose-500/30 bg-rose-950/20">
+                      <tr>
+                        <td colSpan={3} className="p-3 text-right text-xs font-bold text-rose-300">
+                          Gran Total Mermas:
+                        </td>
+                        <td className="p-3 text-center font-mono text-xs font-bold text-rose-300 tabular-nums">
+                          {mermasTotals.qty > 0
+                            ? `-${mermasTotals.qty}`
+                            : `+${Math.abs(mermasTotals.qty)}`}{' '}
+                          pzs
+                        </td>
+                        <td className="p-3 text-right font-mono text-sm font-extrabold text-rose-400 tabular-nums">
+                          {formatCurrency(Math.abs(mermasTotals.cost))}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* SUBTAB 4: GASTOS (WITH INSUMOS + MONTH/CATEGORY FILTERS) */}
+      {activeSubTab === 'gastos' && (
+        <div className="space-y-4">
+          <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-wrap items-center gap-2">
+              <SearchBar
+                value={gastosSearch}
+                onChange={setGastosSearch}
+                placeholder="Buscar gasto..."
+                className="w-full sm:w-56"
+              />
+
+              <select
+                value={gastosCatFilter}
+                onChange={(e) => setGastosCatFilter(e.target.value)}
+                className="h-11 rounded-2xl border border-slate-800 bg-slate-900 px-3 text-xs font-semibold text-slate-200 focus:border-rose-500 focus:outline-none"
+              >
+                <option value="Todas">Cat: Todas</option>
+                {EXPENSE_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+
+              <div className="flex h-11 items-center gap-1 rounded-2xl border border-slate-800 bg-slate-900 px-2">
+                <button
+                  type="button"
+                  onClick={() => setGastosDate(getLocalDateKey(new Date()))}
+                  className={`h-8 rounded-lg px-2 text-xs font-bold transition-colors ${
+                    gastosDate === getLocalDateKey(new Date())
+                      ? 'bg-rose-600 text-white'
+                      : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  Hoy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGastosDate('');
+                    setGastosMonth(
+                      (p) => new Date(p.getFullYear(), p.getMonth() - 1, 1)
+                    );
+                  }}
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-rose-400 hover:bg-slate-800"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <span className="w-20 text-center text-xs font-bold text-slate-200">
+                  {MONTH_NAMES[gastosMonth.getMonth()].slice(0, 3)}{' '}
+                  {gastosMonth.getFullYear()}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGastosDate('');
+                    setGastosMonth(
+                      (p) => new Date(p.getFullYear(), p.getMonth() + 1, 1)
+                    );
+                  }}
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-rose-400 hover:bg-slate-800"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+                <input
+                  type="date"
+                  value={gastosDate}
+                  onChange={(e) => setGastosDate(e.target.value)}
+                  className="ml-1 h-8 rounded-lg border border-slate-800 bg-slate-950 px-2 text-xs text-slate-200"
+                />
+                {gastosDate && (
+                  <button
+                    type="button"
+                    onClick={() => setGastosDate('')}
+                    className="flex h-8 w-8 items-center justify-center rounded-lg text-rose-400 hover:bg-slate-800"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3">
+              <div className="text-xs text-slate-400">
+                Total:{' '}
+                <span className="font-mono text-sm font-bold text-rose-400 tabular-nums">
+                  {formatCurrency(totalExpenses)}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onOpenExpenseModal()}
+                className="flex h-11 items-center gap-1.5 rounded-2xl bg-rose-600 px-4 text-xs font-bold text-white transition-colors hover:bg-rose-500 whitespace-nowrap"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Gasto</span>
+              </button>
+            </div>
+          </div>
+
+          {expensesByDay.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-800 py-12 text-center text-sm text-slate-500">
+              Sin gastos registrados en este período.
+            </div>
+          ) : (
+            <>
+              {/* Mobile Daily Grouped Cards */}
+              <div className="space-y-3 md:hidden">
+                {expensesByDay.map((grp) => (
+                  <div
+                    key={grp.dateKey}
+                    className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900"
+                  >
+                    <div className="flex items-center justify-between border-b border-slate-800 bg-slate-950/80 px-3.5 py-2">
+                      <span className="text-xs font-bold capitalize text-rose-300">
+                        {grp.dateLabel}
+                      </span>
+                      <span className="font-mono text-xs font-bold text-rose-400 tabular-nums">
+                        {grp.items.length} {grp.items.length === 1 ? 'gasto' : 'gastos'} ·{' '}
+                        {formatCurrency(grp.dayTotal)}
+                      </span>
+                    </div>
+                    <div className="divide-y divide-slate-800">
+                      {grp.items.map((g) => (
+                        <div
+                          key={g.id}
+                          className="flex items-center justify-between gap-2 p-3"
+                        >
+                          <div className="min-w-0 flex-1 pr-2">
+                            <p className="truncate text-sm font-bold text-white">{g.concepto}</p>
+                            <p className="mt-0.5 text-xs text-slate-400">
+                              {g.categoria || 'Otros'} ·{' '}
+                              {new Date(g.fecha).toLocaleTimeString('es-MX', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-sm font-bold text-rose-400 tabular-nums">
+                              {formatCurrency(g.monto)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => onOpenExpenseModal(g)}
+                              className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-800 text-indigo-400"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteExpense(g)}
+                              className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-800 text-rose-400"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="flex items-center justify-between border-t border-rose-500/20 bg-rose-950/20 px-3.5 py-2 text-xs">
+                      <span className="font-semibold text-slate-300">Subtotal del día</span>
+                      <span className="font-mono font-bold text-rose-400 tabular-nums">
+                        {formatCurrency(grp.dayTotal)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+                <div className="flex items-center justify-between rounded-2xl border border-rose-500/35 bg-rose-950/20 p-3.5">
+                  <div>
+                    <span className="block text-xs font-bold text-rose-400">
+                      Gran Total Gastos
+                    </span>
+                    <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                      {filteredExpenses.length}{' '}
+                      {filteredExpenses.length === 1 ? 'registro' : 'registros'}
+                    </span>
+                  </div>
+                  <span className="font-mono text-base font-extrabold text-rose-400 tabular-nums">
+                    {formatCurrency(totalExpenses)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Desktop Table with Daily Subtotals & Grand Total Footer */}
+              <div className="hidden overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900 md:block">
+                <table className="w-full text-left text-xs sm:text-sm">
+                  <thead className="border-b border-slate-800 bg-slate-950/60 text-xs text-slate-400">
+                    <tr>
+                      <th className="p-3">Hora</th>
+                      <th className="p-3">Categoría</th>
+                      <th className="p-3">Concepto</th>
+                      <th className="p-3 text-right">Monto</th>
+                      <th className="p-3 text-center">Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800 text-slate-200">
+                    {expensesByDay.map((grp) => (
+                      <React.Fragment key={grp.dateKey}>
+                        <tr className="bg-slate-950/85">
+                          <td colSpan={5} className="px-3 py-2 text-xs font-bold capitalize text-rose-300">
+                            Fecha: {grp.dateLabel}
+                          </td>
+                        </tr>
+                        {grp.items.map((g) => (
+                          <tr key={g.id} className="hover:bg-slate-800/40">
+                            <td className="p-3 font-mono text-xs text-slate-400 tabular-nums">
+                              {new Date(g.fecha).toLocaleTimeString('es-MX', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </td>
+                            <td className="p-3 text-xs font-semibold text-indigo-300">
+                              {g.categoria || 'Otros'}
+                            </td>
+                            <td className="p-3 font-bold text-white">{g.concepto}</td>
+                            <td className="p-3 text-right font-mono font-bold text-rose-400 tabular-nums">
+                              {formatCurrency(g.monto)}
+                            </td>
+                            <td className="p-3">
+                              <div className="flex items-center justify-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenExpenseModal(g)}
+                                  className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-800 text-indigo-400 hover:bg-slate-700"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteExpense(g)}
+                                  className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-800 text-rose-400 hover:bg-slate-700"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                        <tr className="border-b-2 border-slate-800 bg-rose-950/20 text-xs">
+                          <td colSpan={3} className="px-3 py-2 text-right font-semibold text-slate-300">
+                            Subtotal gastos del día ({grp.items.length}):
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono font-bold text-rose-300 tabular-nums">
+                            {formatCurrency(grp.dayTotal)}
+                          </td>
+                          <td className="px-3 py-2" />
+                        </tr>
+                      </React.Fragment>
+                    ))}
+                  </tbody>
+                  <tfoot className="border-t-2 border-rose-500/30 bg-rose-950/25">
+                    <tr>
+                      <td colSpan={3} className="p-3 text-right text-xs font-bold text-rose-300">
+                        Gran Total Gastos ({filteredExpenses.length}):
+                      </td>
+                      <td className="p-3 text-right font-mono text-sm font-extrabold text-rose-400 tabular-nums">
+                        {formatCurrency(totalExpenses)}
+                      </td>
+                      <td className="p-3" />
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  );
+};

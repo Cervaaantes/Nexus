@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <linearGradient id="barGradA" x1="28" y1="28" x2="228" y2="228" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22d3ee" />
+      <stop offset="50%" stop-color="#34d399" />
+      <stop offset="100%" stop-color="#f472b6" />
+    </linearGradient>
+    <linearGradient id="barGradB" x1="40" y1="210" x2="220" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fbbf24" />
+      <stop offset="55%" stop-color="#fb7185" />
+      <stop offset="100%" stop-color="#38bdf8" />
+    </linearGradient>
+    <filter id="neonBar" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="4.5" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <g filter="url(#neonBar)" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Left Tall Paloma / Highball Glass (pure neon outline) -->
+    <path
+      d="M52 72 H112 L104 206 C103.5 212 98.5 216 92.5 216 H71.5 C65.5 216 60.5 212 60 206 L52 72 Z"
+      stroke="url(#barGradA)"
+      stroke-width="5.5"
+    />
+    <!-- Paloma Ice & Fizz Lines -->
+    <rect x="65" y="112" width="18" height="18" rx="4" transform="rotate(-12 74 121)" stroke="#67e8f9" stroke-width="3.2" />
+    <rect x="81" y="144" width="17" height="17" rx="4" transform="rotate(14 89 152)" stroke="#34d399" stroke-width="3.2" />
+    <path d="M56 96 C68 102 96 90 109 97" stroke="#f472b6" stroke-width="3.2" />
+    <!-- Paloma Straw & Grapefruit Slice -->
+    <path d="M88 108 L104 34 L120 26" stroke="#22d3ee" stroke-width="4.5" />
+    <circle cx="52" cy="72" r="18" stroke="#fb7185" stroke-width="4" stroke-dasharray="62 120" transform="rotate(-40 52 72)" />
+    <path d="M41 64 L52 72 L45 84" stroke="#fb7185" stroke-width="2.6" />
+
+    <!-- Right Michelada / Frosted Tarro Mug (pure neon outline) -->
+    <path
+      d="M126 84 H196 L191 198 C190.5 208 182.5 216 172.5 216 H149.5 C139.5 216 131.5 208 131 198 L126 84 Z"
+      stroke="url(#barGradB)"
+      stroke-width="5.5"
+    />
+    <!-- Mug Handle -->
+    <path
+      d="M196 110 H210 C219 110 226 117 226 126 V164 C226 173 219 180 210 180 H193"
+      stroke="url(#barGradB)"
+      stroke-width="5.5"
+    />
+    <!-- Chili / Chamoy Rim & Drips -->
+    <path
+      d="M122 84 C132 76 146 76 156 84 C166 91 174 78 184 84 C191 88 197 84 200 84"
+      stroke="#fb7185"
+      stroke-width="5"
+    />
+    <path d="M138 87 V104 M154 88 V116 M178 86 V100" stroke="#f43f5e" stroke-width="4" />
+    <!-- Lime Wheel perched on rim -->
+    <circle cx="192" cy="76" r="19" stroke="#34d399" stroke-width="4.2" />
+    <path d="M192 59 V93 M175 76 H209 M180 64 L204 88 M204 64 L180 88" stroke="#34d399" stroke-width="2.2" />
+    <!-- Vertical Mug Ribs & Bubbles -->
+    <path d="M148 128 V192 M174 128 V192" stroke="#fbbf24" stroke-width="3.2" opacity="0.85" />
+    <circle cx="161" cy="158" r="3.5" stroke="#fbbf24" stroke-width="2.5" />
+    <circle cx="161" cy="60" r="3" stroke="#f472b6" stroke-width="2.5" />
+    <circle cx="144" cy="48" r="2.5" stroke="#22d3ee" stroke-width="2.5" />
+  </g>
+</svg>

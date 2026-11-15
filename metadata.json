@@ -1,0 +1,6 @@
+{
+  "name": "Nexus POS & Bar",
+  "description": "Punto de venta multi-sucursal Offline-First con sincronización en la nube, inventario PEPS, mermas, cuentas por cobrar, WhatsApp y protección NIP.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
