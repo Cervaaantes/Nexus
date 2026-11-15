@@ -129,9 +129,9 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
 
         <div className="flex gap-1 rounded-2xl border border-slate-800 bg-slate-900 p-1">
           {[
-            { id: 'todos', label: 'Todos' },
             { id: 'fiados', label: 'Fiados' },
-            { id: 'top', label: 'Top' },
+            { id: 'todos', label: 'Todos' },
+            { id: 'top', label: 'Mejores' },
           ].map((opt) => (
             <button
               key={opt.id}

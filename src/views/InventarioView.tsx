@@ -1,15 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  ChevronLeft,
-  ChevronRight,
   Download,
   Infinity as InfinityIcon,
   Pencil,
   Plus,
   Tags,
   Trash2,
-  X,
 } from 'lucide-react';
 import type {
   BusinessId,
@@ -25,13 +22,14 @@ import {
   exportInventoryCSV,
   formatCurrency,
   getCostPrice,
+  getEarliestDate,
   getLocalDateKey,
   getSalePrice,
   isItemPrepared,
   isItemUnlimited,
-  MONTH_NAMES,
   normalizeTxt,
 } from '../utils/posHelpers';
+import { DateMonthBar } from '../components/DateMonthBar';
 import { ProductAutocomplete } from '../components/ProductAutocomplete';
 import { SearchBar } from '../components/SearchBar';
 
@@ -160,6 +158,19 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
       })
       .sort((a, b) => (a.nombre || '').localeCompare(b.nombre || ''));
   }, [products, prodSearch, prodCatFilter, lowStockFilter]);
+
+  const firstEntradaDate = useMemo(
+    () => getEarliestDate(entradas.map((e) => e.fecha)),
+    [entradas]
+  );
+  const firstMermaDate = useMemo(
+    () => getEarliestDate(mermas.map((m) => m.fecha)),
+    [mermas]
+  );
+  const firstGastoDate = useMemo(
+    () => getEarliestDate(expenses.map((g) => g.fecha)),
+    [expenses]
+  );
 
   // Filtered Entradas
   const filteredEntradas = useMemo(() => {
@@ -879,62 +890,14 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                   placeholder="Buscar entrada..."
                   className="w-full sm:w-52"
                 />
-                <div className="flex h-11 items-center gap-1 rounded-2xl border border-slate-800 bg-slate-900 px-2">
-                  <button
-                    type="button"
-                    onClick={() => setEntradasDate(getLocalDateKey(new Date()))}
-                    className={`h-8 rounded-lg px-2 text-xs font-bold transition-colors ${
-                      entradasDate === getLocalDateKey(new Date())
-                        ? 'bg-indigo-600 text-white'
-                        : 'text-slate-400 hover:bg-slate-800 hover:text-white'
-                    }`}
-                  >
-                    Hoy
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEntradasDate('');
-                      setEntradasMonth(
-                        (p) => new Date(p.getFullYear(), p.getMonth() - 1, 1)
-                      );
-                    }}
-                    className="flex h-8 w-8 items-center justify-center rounded-lg text-indigo-400 hover:bg-slate-800"
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </button>
-                  <span className="w-20 text-center text-xs font-bold text-slate-200">
-                    {MONTH_NAMES[entradasMonth.getMonth()].slice(0, 3)}{' '}
-                    {entradasMonth.getFullYear()}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEntradasDate('');
-                      setEntradasMonth(
-                        (p) => new Date(p.getFullYear(), p.getMonth() + 1, 1)
-                      );
-                    }}
-                    className="flex h-8 w-8 items-center justify-center rounded-lg text-indigo-400 hover:bg-slate-800"
-                  >
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
-                  <input
-                    type="date"
-                    value={entradasDate}
-                    onChange={(e) => setEntradasDate(e.target.value)}
-                    className="ml-1 h-8 rounded-lg border border-slate-800 bg-slate-950 px-2 text-xs text-slate-200"
-                  />
-                  {entradasDate && (
-                    <button
-                      type="button"
-                      onClick={() => setEntradasDate('')}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg text-rose-400 hover:bg-slate-800"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
+                <DateMonthBar
+                  monthDate={entradasMonth}
+                  exactDate={entradasDate}
+                  minDate={firstEntradaDate}
+                  onChangeMonth={setEntradasMonth}
+                  onChangeExactDate={setEntradasDate}
+                  accent="indigo"
+                />
               </div>
             </div>
 
@@ -1266,62 +1229,14 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                   placeholder="Buscar merma..."
                   className="w-full sm:w-52"
                 />
-                <div className="flex h-11 items-center gap-1 rounded-2xl border border-slate-800 bg-slate-900 px-2">
-                  <button
-                    type="button"
-                    onClick={() => setMermasDate(getLocalDateKey(new Date()))}
-                    className={`h-8 rounded-lg px-2 text-xs font-bold transition-colors ${
-                      mermasDate === getLocalDateKey(new Date())
-                        ? 'bg-amber-600 text-white'
-                        : 'text-slate-400 hover:bg-slate-800 hover:text-white'
-                    }`}
-                  >
-                    Hoy
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMermasDate('');
-                      setMermasMonth(
-                        (p) => new Date(p.getFullYear(), p.getMonth() - 1, 1)
-                      );
-                    }}
-                    className="flex h-8 w-8 items-center justify-center rounded-lg text-amber-400 hover:bg-slate-800"
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </button>
-                  <span className="w-20 text-center text-xs font-bold text-slate-200">
-                    {MONTH_NAMES[mermasMonth.getMonth()].slice(0, 3)}{' '}
-                    {mermasMonth.getFullYear()}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMermasDate('');
-                      setMermasMonth(
-                        (p) => new Date(p.getFullYear(), p.getMonth() + 1, 1)
-                      );
-                    }}
-                    className="flex h-8 w-8 items-center justify-center rounded-lg text-amber-400 hover:bg-slate-800"
-                  >
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
-                  <input
-                    type="date"
-                    value={mermasDate}
-                    onChange={(e) => setMermasDate(e.target.value)}
-                    className="ml-1 h-8 rounded-lg border border-slate-800 bg-slate-950 px-2 text-xs text-slate-200"
-                  />
-                  {mermasDate && (
-                    <button
-                      type="button"
-                      onClick={() => setMermasDate('')}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg text-rose-400 hover:bg-slate-800"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
+                <DateMonthBar
+                  monthDate={mermasMonth}
+                  exactDate={mermasDate}
+                  minDate={firstMermaDate}
+                  onChangeMonth={setMermasMonth}
+                  onChangeExactDate={setMermasDate}
+                  accent="amber"
+                />
               </div>
             </div>
 
@@ -1529,62 +1444,14 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                 ))}
               </select>
 
-              <div className="flex h-11 items-center gap-1 rounded-2xl border border-slate-800 bg-slate-900 px-2">
-                <button
-                  type="button"
-                  onClick={() => setGastosDate(getLocalDateKey(new Date()))}
-                  className={`h-8 rounded-lg px-2 text-xs font-bold transition-colors ${
-                    gastosDate === getLocalDateKey(new Date())
-                      ? 'bg-rose-600 text-white'
-                      : 'text-slate-400 hover:bg-slate-800 hover:text-white'
-                  }`}
-                >
-                  Hoy
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setGastosDate('');
-                    setGastosMonth(
-                      (p) => new Date(p.getFullYear(), p.getMonth() - 1, 1)
-                    );
-                  }}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg text-rose-400 hover:bg-slate-800"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </button>
-                <span className="w-20 text-center text-xs font-bold text-slate-200">
-                  {MONTH_NAMES[gastosMonth.getMonth()].slice(0, 3)}{' '}
-                  {gastosMonth.getFullYear()}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setGastosDate('');
-                    setGastosMonth(
-                      (p) => new Date(p.getFullYear(), p.getMonth() + 1, 1)
-                    );
-                  }}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg text-rose-400 hover:bg-slate-800"
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </button>
-                <input
-                  type="date"
-                  value={gastosDate}
-                  onChange={(e) => setGastosDate(e.target.value)}
-                  className="ml-1 h-8 rounded-lg border border-slate-800 bg-slate-950 px-2 text-xs text-slate-200"
-                />
-                {gastosDate && (
-                  <button
-                    type="button"
-                    onClick={() => setGastosDate('')}
-                    className="flex h-8 w-8 items-center justify-center rounded-lg text-rose-400 hover:bg-slate-800"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
+              <DateMonthBar
+                monthDate={gastosMonth}
+                exactDate={gastosDate}
+                minDate={firstGastoDate}
+                onChangeMonth={setGastosMonth}
+                onChangeExactDate={setGastosDate}
+                accent="rose"
+              />
             </div>
 
             <div className="flex items-center justify-between gap-3">

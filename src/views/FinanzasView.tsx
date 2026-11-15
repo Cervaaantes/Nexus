@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, Copy, Download, Star, TrendingUp, X } from 'lucide-react';
+import { Check, Copy, Download, Star, TrendingUp } from 'lucide-react';
 import {
   CartesianGrid,
   Line,
@@ -14,10 +14,12 @@ import {
   exportSalesCSV,
   formatCurrency,
   getBusinessLabel,
+  getEarliestDate,
   getLocalDateKey,
   MONTH_NAMES,
   normalizeTxt,
 } from '../utils/posHelpers';
+import { DateMonthBar } from '../components/DateMonthBar';
 import { SearchBar } from '../components/SearchBar';
 
 interface FinanzasViewProps {
@@ -106,7 +108,17 @@ export const FinanzasView: React.FC<FinanzasViewProps> = ({
     };
   }, [period, exactDate, monthDate]);
 
-  // Last 7 days sales trend for Recharts line chart
+  const firstRecordDate = useMemo(
+    () =>
+      getEarliestDate([
+        ...sales.map((s) => s.fecha),
+        ...expenses.map((e) => e.fecha),
+        ...mermas.map((m) => m.fecha),
+      ]),
+    [sales, expenses, mermas]
+  );
+
+  // Last 7 days sales trend for Recharts line chart (clamped to first sale/record)
   const { last7DaysData, last7DaysTotal } = useMemo(() => {
     const byKey: Record<string, { ventas: number; tickets: number }> = {};
     sales.forEach((s) => {
@@ -118,12 +130,17 @@ export const FinanzasView: React.FC<FinanzasViewProps> = ({
     });
 
     const today = new Date();
+    const todayKey = getLocalDateKey(today);
+    const firstSaleDate = getEarliestDate(sales.map((s) => s.fecha));
+    const minChartKey = firstSaleDate ? getLocalDateKey(firstSaleDate) : todayKey;
+
     const points: DailyChartPoint[] = [];
     let total7 = 0;
 
     for (let offset = 6; offset >= 0; offset--) {
       const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - offset);
       const key = getLocalDateKey(d);
+      if (key < minChartKey) continue;
       const entry = byKey[key] || { ventas: 0, tickets: 0 };
       const roundedVentas = Math.round(entry.ventas * 100) / 100;
       total7 += roundedVentas;
@@ -245,12 +262,6 @@ export const FinanzasView: React.FC<FinanzasViewProps> = ({
     }
   };
 
-  const stepMonth = (delta: number) => {
-    setExactDate('');
-    setMonthDate((prev) => new Date(prev.getFullYear(), prev.getMonth() + delta, 1));
-    setPeriod('custom');
-  };
-
   return (
     <section className="flex-1 space-y-4 overflow-y-auto p-3 sm:p-6">
       <div className="flex flex-col justify-between gap-3 border-b border-slate-800 pb-3 lg:flex-row lg:items-center">
@@ -278,7 +289,7 @@ export const FinanzasView: React.FC<FinanzasViewProps> = ({
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto">
           <select
             value={period}
             onChange={(e) => {
@@ -286,58 +297,33 @@ export const FinanzasView: React.FC<FinanzasViewProps> = ({
               if (val !== 'customDate') setExactDate('');
               setPeriod(val);
             }}
-            className="h-11 rounded-2xl border border-indigo-500/40 bg-indigo-600/15 px-3 text-xs font-bold text-indigo-300 focus:outline-none"
+            className="h-10 shrink-0 rounded-2xl border border-indigo-500/40 bg-indigo-600/15 px-2.5 text-xs font-bold text-indigo-300 focus:outline-none sm:h-11 sm:px-3"
           >
             <option value="hoy">Hoy</option>
             <option value="semana">Semana</option>
-            <option value="mes">Mes actual</option>
+            <option value="mes">Mes</option>
             <option value="anio">Año</option>
-            <option value="custom">Por mes</option>
+            <option value="custom">Elegir mes</option>
             <option value="customDate">Día exacto</option>
             <option value="todos">Histórico</option>
           </select>
 
-          <div className="flex h-11 items-center gap-1 rounded-2xl border border-slate-800 bg-slate-900 px-2">
-            <button
-              type="button"
-              onClick={() => stepMonth(-1)}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-indigo-400 hover:bg-slate-800"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <span className="w-20 text-center text-xs font-bold text-slate-200">
-              {MONTH_NAMES[monthDate.getMonth()].slice(0, 3)} {monthDate.getFullYear()}
-            </span>
-            <button
-              type="button"
-              onClick={() => stepMonth(1)}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-indigo-400 hover:bg-slate-800"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-
-            <input
-              type="date"
-              value={exactDate || (period === 'customDate' ? getLocalDateKey(new Date()) : '')}
-              onChange={(e) => {
-                setExactDate(e.target.value);
-                if (e.target.value) setPeriod('customDate');
-              }}
-              className="ml-1 h-8 rounded-lg border border-slate-800 bg-slate-950 px-2 text-xs text-slate-200"
-            />
-            {exactDate && (
-              <button
-                type="button"
-                onClick={() => {
-                  setExactDate('');
-                  setPeriod('mes');
-                }}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-rose-400 hover:bg-slate-800"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
+          <DateMonthBar
+            monthDate={monthDate}
+            exactDate={exactDate}
+            minDate={firstRecordDate}
+            hideHoy
+            onChangeMonth={(next) => {
+              setMonthDate(next);
+              setPeriod('custom');
+            }}
+            onChangeExactDate={(val) => {
+              setExactDate(val);
+              setPeriod(val ? 'customDate' : 'mes');
+            }}
+            accent="indigo"
+            className="shrink-0"
+          />
         </div>
       </div>
 

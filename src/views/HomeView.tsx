@@ -72,14 +72,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
 
         {/* 3 KPI Summary Cards */}
-        <div className="grid w-full grid-cols-3 gap-2.5 sm:gap-4">
+        <div className="grid w-full grid-cols-3 gap-2 sm:gap-4">
           <button
             type="button"
             onClick={() => onNavigate('historial')}
-            className="surface-card flex flex-col items-center justify-center rounded-2xl border border-emerald-500/20 bg-slate-900/90 p-3.5 text-center transition-all hover:-translate-y-0.5 hover:border-emerald-400/40 hover:bg-slate-800/80 sm:p-4"
+            className="surface-card flex flex-col items-center justify-center rounded-2xl border border-emerald-500/20 bg-slate-900/90 p-2.5 text-center transition-all hover:-translate-y-0.5 hover:border-emerald-400/40 hover:bg-slate-800/80 sm:p-4"
           >
-            <span className="text-[11px] font-semibold text-slate-400">Ventas Hoy</span>
-            <span className="mt-1 font-mono text-sm font-bold text-emerald-400 tabular-nums sm:text-xl">
+            <span className="text-[10px] font-semibold text-slate-400 sm:text-[11px]">Ventas Hoy</span>
+            <span className="mt-1 truncate font-mono text-xs font-bold text-emerald-400 tabular-nums sm:text-xl">
               {formatCurrency(salesToday)}
             </span>
           </button>
@@ -87,17 +87,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <button
             type="button"
             onClick={() => onNavigate('inventario', { lowStockOnly: true })}
-            className={`surface-card flex flex-col items-center justify-center rounded-2xl border p-3.5 text-center transition-all hover:-translate-y-0.5 sm:p-4 ${
+            className={`surface-card flex flex-col items-center justify-center rounded-2xl border p-2.5 text-center transition-all hover:-translate-y-0.5 sm:p-4 ${
               lowStockCount > 0
                 ? 'border-rose-500/35 bg-rose-950/20 hover:border-rose-400/60'
                 : 'border-white/[0.07] bg-slate-900/90 hover:border-slate-700'
             }`}
           >
-            <span className="flex items-center justify-center gap-1 text-[11px] font-semibold text-rose-400">
-              <AlertTriangle className="h-3 w-3" />
+            <span className="flex items-center justify-center gap-1 text-[10px] font-semibold text-rose-400 sm:text-[11px]">
+              <AlertTriangle className="h-3 w-3 shrink-0" />
               <span>A Surtir</span>
             </span>
-            <span className="mt-1 font-mono text-sm font-bold text-rose-400 tabular-nums sm:text-xl">
+            <span className="mt-1 font-mono text-xs font-bold text-rose-400 tabular-nums sm:text-xl">
               {lowStockCount} prod
             </span>
           </button>
@@ -105,10 +105,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <button
             type="button"
             onClick={() => onNavigate('clientes', { customerFilter: 'fiados' })}
-            className="surface-card flex flex-col items-center justify-center rounded-2xl border border-amber-500/20 bg-slate-900/90 p-3.5 text-center transition-all hover:-translate-y-0.5 hover:border-amber-400/40 hover:bg-slate-800/80 sm:p-4"
+            className="surface-card flex flex-col items-center justify-center rounded-2xl border border-amber-500/20 bg-slate-900/90 p-2.5 text-center transition-all hover:-translate-y-0.5 hover:border-amber-400/40 hover:bg-slate-800/80 sm:p-4"
           >
-            <span className="text-[11px] font-semibold text-slate-400">Por Cobrar</span>
-            <span className="mt-1 font-mono text-sm font-bold text-amber-400 tabular-nums sm:text-xl">
+            <span className="text-[10px] font-semibold text-slate-400 sm:text-[11px]">Por Cobrar</span>
+            <span className="mt-1 truncate font-mono text-xs font-bold text-amber-400 tabular-nums sm:text-xl">
               {formatCurrency(totalReceivable)}
             </span>
           </button>
@@ -146,7 +146,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
           <button
             type="button"
-            onClick={() => onNavigate('clientes', { customerFilter: 'todos' })}
+            onClick={() => onNavigate('clientes', { customerFilter: 'fiados' })}
             className="surface-card flex min-h-[104px] flex-col items-center justify-center gap-2.5 rounded-3xl border border-white/[0.07] bg-slate-900/90 p-4 text-center transition-all hover:-translate-y-0.5 hover:border-amber-400/45 hover:bg-slate-800/75"
           >
             <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-amber-400/25 bg-amber-500/15 text-amber-300 shadow-[0_0_18px_-4px_rgba(245,158,11,0.5)]">

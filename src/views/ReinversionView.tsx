@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import {
   Boxes,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   Layers,
   Minus,
@@ -14,12 +13,14 @@ import type { Entrada, Merma, Product, Sale } from '../types/pos';
 import {
   formatCurrency,
   getCostPrice,
+  getEarliestDate,
   getSalePrice,
   isItemPrepared,
   isItemUnlimited,
   MONTH_NAMES,
   normalizeTxt,
 } from '../utils/posHelpers';
+import { DateMonthBar } from '../components/DateMonthBar';
 import { SearchBar } from '../components/SearchBar';
 
 interface AdjustBatchPayload {
@@ -89,6 +90,11 @@ export const ReinversionView: React.FC<ReinversionViewProps> = ({
   const [adjustSyncStock, setAdjustSyncStock] = useState<boolean>(true);
   const [adjustReasonMode, setAdjustReasonMode] = useState<'ventas' | 'merma'>('ventas');
   const [adjustMotivo, setAdjustMotivo] = useState<string>('');
+
+  const firstEntradaDate = useMemo(
+    () => getEarliestDate(entradas.map((e) => e.fecha)),
+    [entradas]
+  );
 
   const {
     batchList,
@@ -438,11 +444,6 @@ export const ReinversionView: React.FC<ReinversionViewProps> = ({
     }));
   };
 
-  const stepMonth = (delta: number) => {
-    setMonthMode('mes');
-    setSelectedMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() + delta, 1));
-  };
-
   const activePeriodLabel =
     monthMode === 'mes'
       ? `${MONTH_NAMES[selectedMonth.getMonth()]} ${selectedMonth.getFullYear()}`
@@ -558,68 +559,45 @@ export const ReinversionView: React.FC<ReinversionViewProps> = ({
           className="w-full sm:w-56"
         />
 
-        {/* Month Filter */}
-        <div className="flex h-11 items-center gap-1 rounded-2xl border border-slate-800 bg-slate-900 p-1 text-xs">
-          <button
-            type="button"
-            onClick={() => setMonthMode('todos')}
-            className={`h-9 rounded-xl px-2.5 font-bold transition-colors whitespace-nowrap ${
-              monthMode === 'todos'
-                ? 'bg-emerald-600 text-white'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            Todos
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedMonth(new Date());
-              setMonthMode('mes');
-            }}
-            className={`h-9 rounded-xl px-2.5 font-bold transition-colors whitespace-nowrap ${
-              monthMode === 'mes' &&
-              selectedMonth.getMonth() === new Date().getMonth() &&
-              selectedMonth.getFullYear() === new Date().getFullYear()
-                ? 'bg-indigo-600 text-white'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            Este mes
-          </button>
-          <button
-            type="button"
-            onClick={() => stepMonth(-1)}
-            aria-label="Mes anterior"
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-indigo-400 hover:bg-slate-800"
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setMonthMode('mes')}
-            className={`h-9 rounded-xl px-2 text-center font-bold transition-colors whitespace-nowrap ${
-              monthMode === 'mes'
-                ? 'bg-indigo-600/25 text-indigo-300'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            {MONTH_NAMES[selectedMonth.getMonth()].slice(0, 3)} {selectedMonth.getFullYear()}
-          </button>
-          <button
-            type="button"
-            onClick={() => stepMonth(1)}
-            aria-label="Mes siguiente"
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-indigo-400 hover:bg-slate-800"
-          >
-            <ChevronRight className="h-4 w-4" />
-          </button>
-        </div>
+        {/* Month Filter (single compact row) */}
+        <DateMonthBar
+          monthDate={selectedMonth}
+          exactDate=""
+          minDate={firstEntradaDate}
+          showTodos
+          todosActive={monthMode === 'todos'}
+          onSelectTodos={() => setMonthMode('todos')}
+          hideHoy
+          hideDatePicker
+          onChangeMonth={(next) => {
+            setSelectedMonth(next);
+            setMonthMode('mes');
+          }}
+          onChangeExactDate={() => {}}
+          accent="indigo"
+        />
+
+        <button
+          type="button"
+          onClick={() => {
+            setSelectedMonth(new Date());
+            setMonthMode('mes');
+          }}
+          className={`h-10 rounded-2xl border px-3 text-xs font-bold transition-colors whitespace-nowrap sm:h-11 ${
+            monthMode === 'mes' &&
+            selectedMonth.getMonth() === new Date().getMonth() &&
+            selectedMonth.getFullYear() === new Date().getFullYear()
+              ? 'border-indigo-400/50 bg-indigo-600 text-white'
+              : 'border-white/[0.07] bg-slate-900/90 text-slate-300 hover:text-white'
+          }`}
+        >
+          Este mes
+        </button>
 
         <select
           value={catFilter}
           onChange={(e) => setCatFilter(e.target.value)}
-          className="h-11 rounded-2xl border border-slate-800 bg-slate-900 px-3 text-xs font-semibold text-slate-200 focus:outline-none"
+          className="h-11 flex-1 rounded-2xl border border-slate-800 bg-slate-900 px-3 text-xs font-semibold text-slate-200 focus:outline-none sm:flex-initial"
         >
           <option value="Todas">Cat: Todas</option>
           {categories.map((c) => (
@@ -629,7 +607,7 @@ export const ReinversionView: React.FC<ReinversionViewProps> = ({
           ))}
         </select>
 
-        <div className="flex h-11 items-center gap-1 rounded-2xl border border-slate-800 bg-slate-900 p-1 text-xs">
+        <div className="flex h-11 w-full items-center gap-1 rounded-2xl border border-slate-800 bg-slate-900 p-1 text-xs sm:w-auto">
           {[
             { id: 'todos', label: 'Todos' },
             { id: 'activos', label: 'En curso' },
@@ -639,7 +617,7 @@ export const ReinversionView: React.FC<ReinversionViewProps> = ({
               key={st.id}
               type="button"
               onClick={() => setStatusFilter(st.id as 'todos' | 'activos' | 'liquidados')}
-              className={`h-9 rounded-xl px-3 font-semibold transition-colors whitespace-nowrap ${
+              className={`h-9 flex-1 rounded-xl px-3 font-semibold transition-colors whitespace-nowrap sm:flex-initial ${
                 statusFilter === st.id
                   ? 'bg-indigo-600 text-white'
                   : 'text-slate-400 hover:text-white'

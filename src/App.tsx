@@ -165,7 +165,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('home');
   const [invSubTab, setInvSubTab] = useState<InvSubTab>('prodList');
   const [lowStockFilter, setLowStockFilter] = useState(false);
-  const [customerFilterMode, setCustomerFilterMode] = useState<'todos' | 'fiados' | 'top'>('todos');
+  const [customerFilterMode, setCustomerFilterMode] = useState<'todos' | 'fiados' | 'top'>('fiados');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [invMenuOpen, setInvMenuOpen] = useState(true);
 
@@ -1597,22 +1597,22 @@ export default function App() {
   return (
     <div className="nexus-shell flex h-[100dvh] w-screen flex-col overflow-hidden text-slate-100 select-none">
       {/* HEADER */}
-      <header className="z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] bg-slate-900/80 px-3 backdrop-blur-xl shadow-[0_4px_24px_-8px_rgba(0,0,0,0.7)] sm:px-5">
-        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+      <header className="z-30 flex h-14 shrink-0 items-center justify-between gap-1.5 border-b border-white/[0.06] bg-slate-900/80 px-2.5 backdrop-blur-xl shadow-[0_4px_24px_-8px_rgba(0,0,0,0.7)] sm:gap-2 sm:px-5">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
           <button
             type="button"
             onClick={() => setSidebarOpen(true)}
             aria-label="Abrir menú"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/[0.06] bg-slate-800/80 text-slate-200 transition-colors hover:bg-slate-700"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/[0.06] bg-slate-800/80 text-slate-200 transition-colors hover:bg-slate-700 sm:h-10 sm:w-10"
           >
-            <Menu className="h-5 w-5" />
+            <Menu className="h-4 w-4 sm:h-5 sm:w-5" />
           </button>
 
           <select
             value={business}
             onChange={(e) => handleChangeBusiness(e.target.value as BusinessId)}
             aria-label="Seleccionar sucursal"
-            className="h-10 rounded-xl border border-indigo-400/30 bg-slate-950/90 px-2.5 text-xs font-bold text-indigo-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] focus:border-indigo-400 focus:outline-none sm:text-sm"
+            className="h-9 max-w-[110px] truncate rounded-xl border border-indigo-400/30 bg-slate-950/90 px-2 text-xs font-bold text-indigo-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] focus:border-indigo-400 focus:outline-none sm:h-10 sm:max-w-none sm:px-2.5 sm:text-sm"
           >
             <option value="drinks">Nexus Bar</option>
             <option value="comercial">Nexus POS</option>
@@ -1628,31 +1628,35 @@ export default function App() {
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
           {/* STRICTLY ONLY IN NEXUS BAR ('drinks') */}
           {business === 'drinks' && (
             <>
               <button
                 type="button"
                 onClick={() => setTablesOpen(true)}
-                className="flex h-10 items-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/15 px-2.5 text-xs font-bold text-amber-300 hover:bg-amber-500/25 whitespace-nowrap"
+                aria-label={`Mesa activa: ${activeTable}`}
+                title={`Mesa: ${activeTable}`}
+                className="flex h-9 w-9 items-center justify-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/15 text-xs font-bold text-amber-300 hover:bg-amber-500/25 whitespace-nowrap sm:h-10 sm:w-auto sm:px-2.5"
               >
-                <Utensils className="h-3.5 w-3.5" />
-                <span className="max-w-[68px] truncate">{activeTable}</span>
+                <Utensils className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                <span className="hidden max-w-[68px] truncate sm:inline">{activeTable}</span>
               </button>
               <button
                 type="button"
                 onClick={() => handleNavigate('kds')}
-                className={`relative flex h-10 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold transition-colors whitespace-nowrap ${
+                aria-label="Comandas KDS"
+                title="Comandas KDS"
+                className={`relative flex h-9 w-9 items-center justify-center gap-1.5 rounded-xl border text-xs font-bold transition-colors whitespace-nowrap sm:h-10 sm:w-auto sm:px-2.5 ${
                   activeTab === 'kds'
                     ? 'border-emerald-400 bg-emerald-600 text-white'
                     : 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
                 }`}
               >
-                <UtensilsCrossed className="h-3.5 w-3.5" />
+                <UtensilsCrossed className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                 <span className="hidden sm:inline">KDS</span>
                 {kdsPendingCount > 0 && (
-                  <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[10px] font-bold text-white">
+                  <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-bold text-white sm:static sm:h-5 sm:min-w-[20px] sm:text-[10px]">
                     {kdsPendingCount}
                   </span>
                 )}
@@ -1664,7 +1668,8 @@ export default function App() {
             type="button"
             onClick={() => handleNavigate('home')}
             aria-label="Inicio"
-            className={`flex h-10 items-center gap-1.5 rounded-xl px-2.5 text-xs font-bold transition-all ${
+            title="Inicio"
+            className={`flex h-9 w-9 items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition-all sm:h-10 sm:w-auto sm:px-2.5 ${
               activeTab === 'home'
                 ? 'btn-premium-indigo text-white'
                 : 'border border-white/[0.06] bg-slate-800/70 text-slate-300 hover:bg-slate-700/80'
@@ -1677,21 +1682,24 @@ export default function App() {
           <button
             type="button"
             onClick={() => handleNavigate('venta')}
-            className={`flex h-10 items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition-all whitespace-nowrap ${
+            aria-label="Venta rápida"
+            title="Venta rápida"
+            className={`flex h-9 w-9 items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap sm:h-10 sm:w-auto sm:px-3 ${
               activeTab === 'venta'
                 ? 'btn-premium-emerald text-white'
                 : 'btn-premium-indigo text-white'
             }`}
           >
             <ShoppingCart className="h-4 w-4" />
-            <span>Venta</span>
+            <span className="hidden sm:inline">Venta</span>
           </button>
 
           <button
             type="button"
             onClick={() => setTransferOpen(true)}
             aria-label="Datos SPEI"
-            className="flex h-10 items-center gap-1.5 rounded-xl border border-cyan-400/30 bg-cyan-500/10 px-2.5 text-xs font-bold text-cyan-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:bg-cyan-500/20 whitespace-nowrap"
+            title="Datos SPEI"
+            className="flex h-9 w-9 items-center justify-center gap-1.5 rounded-xl border border-cyan-400/30 bg-cyan-500/10 text-xs font-bold text-cyan-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:bg-cyan-500/20 whitespace-nowrap sm:h-10 sm:w-auto sm:px-2.5"
           >
             <Landmark className="h-4 w-4" />
             <span className="hidden sm:inline">SPEI</span>
@@ -1843,7 +1851,7 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() => handleNavigate('clientes', { customerFilter: 'todos' })}
+                onClick={() => handleNavigate('clientes', { customerFilter: 'fiados' })}
                 className={`flex min-h-[42px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold transition-colors ${
                   activeTab === 'clientes'
                     ? 'bg-indigo-600 text-white'

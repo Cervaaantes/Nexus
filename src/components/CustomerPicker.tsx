@@ -112,7 +112,7 @@ export const CustomerPicker: React.FC<CustomerPickerProps> = ({
   return (
     <div ref={containerRef} className="relative w-full">
       <div className="flex items-center gap-1.5">
-        <div className="relative flex-1">
+        <div className="relative min-w-0 flex-1">
           <UserCheck className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-indigo-400" />
           <input
             ref={inputRef}
@@ -126,7 +126,7 @@ export const CustomerPicker: React.FC<CustomerPickerProps> = ({
               setQuery(e.target.value);
               setIsOpen(true);
             }}
-            placeholder="Cliente General..."
+            placeholder="Buscar o elegir cliente..."
             autoComplete="off"
             className={`w-full rounded-xl border border-slate-800 bg-slate-950 pl-9 pr-8 text-sm font-medium text-slate-100 placeholder:text-slate-500 transition-colors focus:border-indigo-500 focus:outline-none ${
               compact ? 'h-10' : 'h-11'
@@ -155,13 +155,13 @@ export const CustomerPicker: React.FC<CustomerPickerProps> = ({
               isShowingDefault || query.trim() === 'Cliente General' ? '' : query.trim()
             )
           }
-          title="Nuevo cliente"
-          className={`flex shrink-0 items-center justify-center gap-1 rounded-xl border border-indigo-500/30 bg-indigo-600/20 px-3 font-semibold text-indigo-300 transition-colors hover:bg-indigo-600 hover:text-white whitespace-nowrap ${
-            compact ? 'h-10 text-xs' : 'h-11 text-xs'
+          title="Agregar cliente"
+          aria-label="Agregar cliente"
+          className={`flex shrink-0 items-center justify-center rounded-xl border border-indigo-500/35 bg-indigo-600/20 text-indigo-300 transition-colors hover:bg-indigo-600 hover:text-white ${
+            compact ? 'h-10 w-10' : 'h-11 w-11'
           }`}
         >
-          <UserPlus className="h-3.5 w-3.5" />
-          <span>Nuevo</span>
+          <UserPlus className="h-4 w-4" />
         </button>
       </div>
 

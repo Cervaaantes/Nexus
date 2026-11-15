@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   Barcode,
-  ChevronDown,
   ChevronUp,
   Filter,
   Infinity as InfinityIcon,
@@ -9,7 +8,6 @@ import {
   Plus,
   ShoppingBag,
   Trash2,
-  Utensils,
   Zap,
 } from 'lucide-react';
 import type { BusinessId, Customer, PaymentMethod, Product, Sale, SaleItem } from '../types/pos';
@@ -118,7 +116,7 @@ export const VentaView: React.FC<VentaViewProps> = ({
   return (
     <section className="flex flex-1 flex-col overflow-hidden md:flex-row">
       {/* Left / Main Catalog Area */}
-      <div className="flex flex-1 flex-col overflow-hidden border-slate-800 p-3 sm:p-4 md:border-r">
+      <div className="flex flex-1 flex-col overflow-hidden border-slate-800 p-2.5 sm:p-4 md:border-r">
         {/* Top Controls Row */}
         <div className="z-20 mb-2.5 flex flex-col gap-2 shrink-0">
           <div className="flex items-center gap-1.5 sm:gap-2">
@@ -126,13 +124,13 @@ export const VentaView: React.FC<VentaViewProps> = ({
               value={search}
               onChange={setSearch}
               onSubmit={handleSearchSubmit}
-              placeholder="Buscar producto o código..."
-              className="flex-1"
+              placeholder="Buscar producto..."
+              className="min-w-0 flex-1"
             />
             <button
               type="button"
               onClick={onOpenCustomItem}
-              className="btn-premium-amber flex h-11 shrink-0 items-center gap-1 rounded-2xl px-3 text-xs font-bold text-white transition-all whitespace-nowrap"
+              className="btn-premium-amber flex h-10 shrink-0 items-center gap-1 rounded-2xl px-2.5 text-xs font-bold text-white transition-all whitespace-nowrap sm:h-11 sm:px-3"
               title="Venta libre"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -143,7 +141,7 @@ export const VentaView: React.FC<VentaViewProps> = ({
               onClick={onOpenScanner}
               aria-label="Escanear código"
               title="Escanear código"
-              className="btn-premium-indigo flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-white transition-all"
+              className="btn-premium-indigo flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-white transition-all sm:h-11 sm:w-11"
             >
               <Barcode className="h-4 w-4" />
             </button>
@@ -152,11 +150,15 @@ export const VentaView: React.FC<VentaViewProps> = ({
               <button
                 type="button"
                 onClick={() => setCatOpen((v) => !v)}
-                className="flex h-11 items-center gap-1.5 rounded-2xl border border-slate-700 bg-slate-900 px-3 text-xs font-bold text-slate-200 transition-colors hover:bg-slate-800 whitespace-nowrap"
+                aria-label={`Categoría: ${activeCategory}`}
+                title={`Categoría: ${activeCategory}`}
+                className={`flex h-10 w-10 items-center justify-center rounded-2xl border transition-colors sm:h-11 sm:w-11 ${
+                  activeCategory !== 'Todos'
+                    ? 'border-indigo-400/60 bg-indigo-600/25 text-indigo-300'
+                    : 'border-white/[0.07] bg-slate-900 text-slate-200 hover:bg-slate-800'
+                }`}
               >
-                <Filter className="h-3.5 w-3.5 text-indigo-400" />
-                <span className="max-w-[72px] truncate sm:max-w-[110px]">{activeCategory}</span>
-                <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                <Filter className="h-4 w-4" />
               </button>
               {catOpen && (
                 <div className="absolute right-0 top-[calc(100%+6px)] z-50 max-h-60 w-48 overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-1.5 shadow-2xl">
@@ -182,31 +184,19 @@ export const VentaView: React.FC<VentaViewProps> = ({
             </div>
           </div>
 
-          {/* Mobile Customer Picker + Optional Mesas (Nexus Bar only) */}
-          <div className="flex items-center gap-2 md:hidden">
-            <div className="flex-1">
-              <CustomerPicker
-                customers={customers}
-                selectedCustomerId={selectedCustomerId}
-                onSelect={onSelectCustomer}
-                onCreateNew={onCreateCustomer}
-                compact
-              />
-            </div>
-            {business === 'drinks' && (
-              <button
-                type="button"
-                onClick={onOpenTables}
-                className="flex h-10 shrink-0 items-center gap-1 rounded-xl border border-amber-500/30 bg-amber-500/15 px-2.5 text-xs font-bold text-amber-300 whitespace-nowrap"
-              >
-                <Utensils className="h-3.5 w-3.5" />
-                <span className="max-w-[68px] truncate">{activeTable}</span>
-              </button>
-            )}
+          {/* Mobile Row 2: Full-width Customer Search + Single Add Button */}
+          <div className="md:hidden">
+            <CustomerPicker
+              customers={customers}
+              selectedCustomerId={selectedCustomerId}
+              onSelect={onSelectCustomer}
+              onCreateNew={onCreateCustomer}
+              compact
+            />
           </div>
         </div>
 
-        {/* Product Grid */}
+        {/* Product Grid: 3 cards horizontally on mobile, scaling up on desktop */}
         <div className="flex-1 overflow-y-auto pb-20 md:pb-2">
           {filteredProducts.length === 0 ? (
             <div className="flex h-48 flex-col items-center justify-center rounded-2xl border border-dashed border-slate-800 text-center">
@@ -216,7 +206,7 @@ export const VentaView: React.FC<VentaViewProps> = ({
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 sm:gap-2.5">
+            <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-3 sm:gap-2.5 lg:grid-cols-4 xl:grid-cols-5">
               {filteredProducts.map((p) => {
                 const stock = Number(p.stockTotal || 0);
                 const unlimited = isItemUnlimited(p);
@@ -228,7 +218,7 @@ export const VentaView: React.FC<VentaViewProps> = ({
                     key={p.id}
                     type="button"
                     onClick={() => onAddProduct(p)}
-                    className={`surface-card flex min-h-[96px] flex-col justify-between rounded-2xl border p-3 text-left transition-all active:scale-[0.98] ${
+                    className={`surface-card flex min-h-[82px] flex-col justify-between rounded-xl border p-2 text-left transition-all active:scale-[0.98] sm:min-h-[96px] sm:rounded-2xl sm:p-3 ${
                       empty
                         ? 'border-rose-500/35 bg-rose-950/15 hover:border-rose-400/60'
                         : low
@@ -236,12 +226,12 @@ export const VentaView: React.FC<VentaViewProps> = ({
                           : 'border-white/[0.06] bg-slate-900/90 hover:border-indigo-400/55 hover:bg-slate-800/80'
                     }`}
                   >
-                    <span className="line-clamp-2 text-xs font-semibold leading-snug text-slate-100">
+                    <span className="line-clamp-2 text-[11px] font-semibold leading-tight text-slate-100 sm:text-xs sm:leading-snug">
                       {p.nombre}
                     </span>
-                    <div className="mt-2 flex w-full items-end justify-between gap-1">
+                    <div className="mt-1.5 flex w-full items-end justify-between gap-1 sm:mt-2">
                       <span
-                        className={`font-mono text-[11px] tabular-nums ${
+                        className={`truncate font-mono text-[10px] tabular-nums sm:text-[11px] ${
                           empty
                             ? 'font-bold text-rose-400'
                             : low
@@ -250,12 +240,13 @@ export const VentaView: React.FC<VentaViewProps> = ({
                         }`}
                       >
                         {unlimited ? (
-                          <InfinityIcon className="h-3.5 w-3.5 text-amber-400" />
+                          <InfinityIcon className="h-3 w-3 text-amber-400 sm:h-3.5 sm:w-3.5" />
                         ) : (
-                          `${stock} pzs`
+                          `${stock}`
                         )}
+                        {!unlimited && <span className="hidden sm:inline"> pzs</span>}
                       </span>
-                      <span className="font-mono text-xs font-bold text-indigo-400 tabular-nums">
+                      <span className="shrink-0 font-mono text-[11px] font-bold text-indigo-400 tabular-nums sm:text-xs">
                         {formatCurrency(getSalePrice(p))}
                       </span>
                     </div>

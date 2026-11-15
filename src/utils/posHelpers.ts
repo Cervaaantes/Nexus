@@ -63,6 +63,19 @@ export function getLocalDateKey(input: Date | string): string {
   return `${y}-${m}-${day}`;
 }
 
+export function getEarliestDate(dates: (Date | string | undefined | null)[]): Date | null {
+  let minTs = Infinity;
+  for (const raw of dates) {
+    if (!raw) continue;
+    const d = typeof raw === 'string' ? new Date(raw) : raw;
+    const t = d.getTime();
+    if (!Number.isNaN(t) && t < minTs) {
+      minTs = t;
+    }
+  }
+  return Number.isFinite(minTs) ? new Date(minTs) : null;
+}
+
 export function formatCurrency(amount: number): string {
   const num = Number.isFinite(amount) ? amount : 0;
   return `$${num.toFixed(2)}`;

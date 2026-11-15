@@ -1,13 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Eye, X } from 'lucide-react';
+import { Eye } from 'lucide-react';
 import type { BusinessId, Sale } from '../types/pos';
 import {
   formatCurrency,
+  getEarliestDate,
   getFormattedTicketCode,
   getLocalDateKey,
-  MONTH_NAMES,
   normalizeTxt,
 } from '../utils/posHelpers';
+import { DateMonthBar } from '../components/DateMonthBar';
 import { SearchBar } from '../components/SearchBar';
 
 interface HistorialViewProps {
@@ -24,6 +25,11 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
   const [search, setSearch] = useState('');
   const [monthDate, setMonthDate] = useState(() => new Date());
   const [exactDate, setExactDate] = useState('');
+
+  const firstSaleDate = useMemo(
+    () => getEarliestDate(sales.map((s) => s.fecha)),
+    [sales]
+  );
 
   const filteredSales = useMemo(() => {
     const q = normalizeTxt(search.trim());
@@ -53,11 +59,6 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
     [filteredSales]
   );
 
-  const stepMonth = (delta: number) => {
-    setExactDate('');
-    setMonthDate((prev) => new Date(prev.getFullYear(), prev.getMonth() + delta, 1));
-  };
-
   return (
     <section className="flex-1 space-y-4 overflow-y-auto p-3 sm:p-6">
       <div className="flex flex-col justify-between gap-3 border-b border-slate-800 pb-3 lg:flex-row lg:items-center">
@@ -79,56 +80,14 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
             className="w-full sm:w-64"
           />
 
-          <div className="flex h-11 items-center gap-1 rounded-2xl border border-slate-800 bg-slate-900 px-2">
-            <button
-              type="button"
-              onClick={() => setExactDate(getLocalDateKey(new Date()))}
-              className={`h-8 rounded-lg px-2 text-xs font-bold transition-colors ${
-                exactDate === getLocalDateKey(new Date())
-                  ? 'bg-indigo-600 text-white'
-                  : 'text-slate-400 hover:bg-slate-800 hover:text-white'
-              }`}
-            >
-              Hoy
-            </button>
-            <button
-              type="button"
-              onClick={() => stepMonth(-1)}
-              aria-label="Mes anterior"
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-indigo-400 hover:bg-slate-800"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <span className="w-20 text-center text-xs font-bold text-slate-200">
-              {MONTH_NAMES[monthDate.getMonth()].slice(0, 3)} {monthDate.getFullYear()}
-            </span>
-            <button
-              type="button"
-              onClick={() => stepMonth(1)}
-              aria-label="Mes siguiente"
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-indigo-400 hover:bg-slate-800"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-
-            <input
-              type="date"
-              value={exactDate}
-              onChange={(e) => setExactDate(e.target.value)}
-              title="Filtrar por día exacto"
-              className="ml-1 h-8 rounded-lg border border-slate-800 bg-slate-950 px-2 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
-            />
-            {exactDate && (
-              <button
-                type="button"
-                onClick={() => setExactDate('')}
-                title="Quitar fecha"
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-rose-400 hover:bg-slate-800"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
+          <DateMonthBar
+            monthDate={monthDate}
+            exactDate={exactDate}
+            minDate={firstSaleDate}
+            onChangeMonth={setMonthDate}
+            onChangeExactDate={setExactDate}
+            accent="indigo"
+          />
         </div>
       </div>
 
