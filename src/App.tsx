@@ -88,6 +88,7 @@ import { PostCheckoutModal } from './components/PostCheckoutModal';
 import { PinModal } from './components/PinModal';
 import { PinSettingsModal } from './components/PinSettingsModal';
 import { PrintableReceipt } from './components/PrintableReceipt';
+import { PullToRefreshIndicator, usePullToRefresh } from './components/PullToRefresh';
 import { ScannerModal, type ScanFeedbackResult } from './components/ScannerModal';
 import { SyncQueueModal } from './components/SyncQueueModal';
 import {
@@ -186,6 +187,7 @@ export default function App() {
   const [invMenuOpen, setInvMenuOpen] = useState(false);
   const [configMenuOpen, setConfigMenuOpen] = useState(false);
   const [printSale, setPrintSale] = useState<Sale | null>(null);
+  const mainContainerRef = useRef<HTMLElement | null>(null);
 
   // Personalization: Theme Mode, Style Preset & Animated Halo
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
@@ -757,6 +759,53 @@ export default function App() {
       setSyncingNow(false);
     }
   }, [syncingNow, db, notify]);
+
+  const handlePullRefresh = useCallback(async () => {
+    try {
+      if ('serviceWorker' in navigator) {
+        await Promise.race([
+          navigator.serviceWorker.getRegistration().then((reg) => reg?.update()),
+          new Promise<void>((resolve) => setTimeout(resolve, 550)),
+        ]);
+      }
+    } catch {
+      // ignore SW update check errors offline
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, 240));
+    window.location.reload();
+  }, []);
+
+  const anyModalOpen = Boolean(
+    sidebarOpen ||
+      checkoutOpen ||
+      postCheckoutSale ||
+      customItemOpen ||
+      scannerOpen ||
+      tablesOpen ||
+      prepSelectorProduct ||
+      detailSaleId ||
+      productModalState.open ||
+      manageCatsOpen ||
+      expenseModalState.open ||
+      editEntradaTarget ||
+      customerModalState.open ||
+      consolidatedCustomerId ||
+      abonoCustomerId ||
+      cajaOpen ||
+      transferOpen ||
+      qrMenuOpen ||
+      logoModalOpen ||
+      configModalOpen ||
+      syncQueueOpen ||
+      pinSettingsOpen ||
+      pinModalState.open ||
+      confirmState.open
+  );
+
+  const pullToRefresh = usePullToRefresh(mainContainerRef, {
+    disabled: anyModalOpen,
+    onRefresh: handlePullRefresh,
+  });
 
   const logoSrc =
     securityConfig.customLogo || (business === 'drinks' ? '/logo-bar.svg' : '/logo-pos.svg');
@@ -2450,7 +2499,16 @@ export default function App() {
         </aside>
 
         {/* MAIN VIEW AREA */}
-        <main className="flex min-w-0 flex-1 overflow-hidden">
+        <main
+          ref={mainContainerRef}
+          className="relative flex min-w-0 flex-1 overflow-hidden"
+        >
+          <PullToRefreshIndicator
+            pullDistance={pullToRefresh.pullDistance}
+            refreshing={pullToRefresh.refreshing}
+            ready={pullToRefresh.ready}
+            progress={pullToRefresh.progress}
+          />
           {activeTab === 'home' && (
             <HomeView
               business={business}
