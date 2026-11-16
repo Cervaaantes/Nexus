@@ -23,8 +23,10 @@ import {
   formatCurrency,
   getCostPrice,
   getEarliestDate,
+  getEffectiveStock,
   getLocalDateKey,
   getSalePrice,
+  isItemCombo,
   isItemPrepared,
   isItemUnlimited,
   normalizeTxt,
@@ -151,6 +153,7 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
           normalizeTxt(p.categoria) === normalizeTxt(prodCatFilter);
         const isLow =
           !p.isRecipe &&
+          !isItemCombo(p) &&
           !isItemUnlimited(p) &&
           Number(p.stockTotal || 0) <= Number(p.stockMinimo || 5);
         const matchLow = !lowStockFilter || isLow;
@@ -467,7 +470,7 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
   };
 
   const baseProductsForPrepared = useMemo(
-    () => products.filter((p) => !p.isRecipe && !isItemPrepared(p)),
+    () => products.filter((p) => !p.isRecipe && !isItemPrepared(p) && !isItemCombo(p)),
     [products]
   );
 
@@ -575,7 +578,9 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
               <div className="space-y-2 md:hidden">
                 {filteredProducts.map((p) => {
                   const unlim = isItemUnlimited(p);
-                  const low = !unlim && (p.stockTotal || 0) <= (p.stockMinimo || 5);
+                  const combo = isItemCombo(p);
+                  const effStock = getEffectiveStock(p, products);
+                  const low = !unlim && !combo && (p.stockTotal || 0) <= (p.stockMinimo || 5);
                   return (
                     <div
                       key={p.id}
@@ -585,7 +590,11 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                         <p className="truncate text-sm font-bold text-white">{p.nombre}</p>
                         <p className="mt-0.5 text-xs text-slate-400">
                           {p.categoria || 'General'} ·{' '}
-                          {unlim ? (
+                          {combo ? (
+                            <span className="font-mono font-bold text-indigo-400 tabular-nums">
+                              Combo ({p.comboItems?.length || 0} arts.) · {effStock} disp.
+                            </span>
+                          ) : unlim ? (
                             <span className="font-semibold text-amber-400">Ilimitado</span>
                           ) : (
                             <span className={`font-mono font-bold tabular-nums ${low ? 'text-rose-400' : 'text-slate-200'}`}>
@@ -627,7 +636,9 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                   <tbody className="divide-y divide-slate-800 text-slate-200">
                     {filteredProducts.map((p) => {
                       const unlim = isItemUnlimited(p);
-                      const low = !unlim && (p.stockTotal || 0) <= (p.stockMinimo || 5);
+                      const combo = isItemCombo(p);
+                      const effStock = getEffectiveStock(p, products);
+                      const low = !unlim && !combo && (p.stockTotal || 0) <= (p.stockMinimo || 5);
                       return (
                         <tr key={p.id} className="hover:bg-slate-800/40">
                           <td className="p-3">
@@ -638,7 +649,11 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                             </span>
                           </td>
                           <td className="p-3 font-mono text-xs tabular-nums">
-                            {unlim ? (
+                            {combo ? (
+                              <span className="font-bold text-indigo-400">
+                                Combo ({p.comboItems?.length || 0} arts.) · {effStock} disp.
+                              </span>
+                            ) : unlim ? (
                               <span className="inline-flex items-center gap-1 font-bold text-amber-400">
                                 <InfinityIcon className="h-3.5 w-3.5" /> Ilimitado
                               </span>
@@ -699,7 +714,7 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
             {!isNewProdMode ? (
               <div className="space-y-3">
                 <ProductAutocomplete
-                  products={products}
+                  products={baseProductsForPrepared}
                   selectedProductId={loteProduct?.id || ''}
                   onSelect={(prod) => {
                     setLoteProduct(prod);
@@ -1133,7 +1148,7 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
             </div>
 
             <ProductAutocomplete
-              products={products}
+              products={baseProductsForPrepared}
               selectedProductId={mermaProduct?.id || ''}
               onSelect={(prod) => {
                 setMermaProduct(prod);

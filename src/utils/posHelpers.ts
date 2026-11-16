@@ -91,8 +91,14 @@ export function getCostPrice(p: Partial<Product> | undefined): number {
   return parseFloat(String(p.precioCosto ?? p.precio_costo ?? p.costo ?? 0)) || 0;
 }
 
+export function isItemCombo(p: Partial<Product> | undefined): boolean {
+  if (!p) return false;
+  return Boolean(p.isCombo && Array.isArray(p.comboItems) && p.comboItems.length > 0);
+}
+
 export function isItemUnlimited(p: Partial<Product> | undefined): boolean {
   if (!p) return false;
+  if (isItemCombo(p)) return false;
   return Boolean(
     p.isUnlimited === true ||
       p.isUnlimited === 'true' ||
@@ -105,6 +111,25 @@ export function isItemUnlimited(p: Partial<Product> | undefined): boolean {
 export function isItemPrepared(p: Partial<Product> | undefined): boolean {
   if (!p) return false;
   return p.isPrepared === true || p.isPrepared === 'true';
+}
+
+export function getComboAvailableStock(combo: Partial<Product>, allProducts: Product[]): number {
+  if (!combo.comboItems || combo.comboItems.length === 0) return 0;
+  let minAvailable = Infinity;
+  for (const comp of combo.comboItems) {
+    const reqQty = Math.max(1, Number(comp.qty || 1));
+    const target = allProducts.find((pr) => pr.id === comp.productId);
+    if (!target) return 0;
+    if (target.isRecipe || isItemUnlimited(target)) continue;
+    const avail = Math.floor(Math.max(0, Number(target.stockTotal || 0)) / reqQty);
+    if (avail < minAvailable) minAvailable = avail;
+  }
+  return minAvailable === Infinity ? 999999 : minAvailable;
+}
+
+export function getEffectiveStock(p: Product, allProducts: Product[]): number {
+  if (isItemCombo(p)) return getComboAvailableStock(p, allProducts);
+  return Number(p.stockTotal || 0);
 }
 
 export function getFormattedTicketCode(sale: Partial<Sale> | undefined): string {
@@ -351,7 +376,11 @@ export function getActivePepsValuation(
   };
 }
 
-export function buildSaleWhatsAppMessage(sale: Sale, business: BusinessId): string {
+export function buildSaleWhatsAppMessage(
+  sale: Sale,
+  business: BusinessId,
+  options?: { ticketSubtitle?: string; ticketFooter?: string }
+): string {
   const bizName = getBusinessLabel(business);
   const dt = new Date(sale.fecha).toLocaleString('es-MX', {
     dateStyle: 'short',
@@ -359,11 +388,17 @@ export function buildSaleWhatsAppMessage(sale: Sale, business: BusinessId): stri
   });
 
   let msg = `🧾 *TICKET DE COMPRA - ${bizName}*\n`;
+  if (options?.ticketSubtitle) {
+    msg += `${options.ticketSubtitle}\n`;
+  }
   msg += `Folio: *${getFormattedTicketCode(sale)}*\n`;
   msg += `Fecha: ${dt}\n`;
   msg += `Cliente: ${sale.cliente || 'Cliente General'}\n`;
   if (business === 'drinks' && sale.mesa) {
     msg += `Mesa: ${sale.mesa}\n`;
+  }
+  if (sale.nota) {
+    msg += `Nota: ${sale.nota}\n`;
   }
   msg += `------------------------\n`;
 
@@ -372,6 +407,11 @@ export function buildSaleWhatsAppMessage(sale: Sale, business: BusinessId): stri
   });
 
   msg += `------------------------\n`;
+  if ((sale.descuento || 0) > 0) {
+    const sub = sale.subtotal ?? sale.total + (sale.descuento || 0);
+    msg += `Subtotal: ${formatCurrency(sub)}\n`;
+    msg += `Descuento: -${formatCurrency(sale.descuento || 0)}\n`;
+  }
   msg += `*Total:* ${formatCurrency(sale.total)}\n`;
   msg += `Método: ${sale.metodo}\n`;
   if (sale.metodo === 'Efectivo' && sale.montoRecibido && sale.montoRecibido > 0) {
@@ -382,7 +422,7 @@ export function buildSaleWhatsAppMessage(sale: Sale, business: BusinessId): stri
     msg += `Abono inicial: ${formatCurrency(sale.abonoInicial || 0)}\n`;
     msg += `*Saldo pendiente:* ${formatCurrency(sale.pendiente)}\n`;
   }
-  msg += `\n¡Gracias por tu preferencia!`;
+  msg += `\n${options?.ticketFooter?.trim() || '¡Gracias por tu preferencia!'}`;
   return msg;
 }
 
@@ -395,44 +435,62 @@ export function buildDebtWhatsAppMessage(
 ): string {
   const bizName = getBusinessLabel(business);
   const bankInfo = BANK_DATA[business];
+  const divider = '━━━━━━━━━━━━━━━━━━━━';
 
   if (isTopSummary || pendingSales.length === 0) {
-    let msg = `Hola *${customer.nombre}*, te compartimos tu historial de compras en *${bizName}*:\n\n`;
+    let msg = `*RESUMEN DE COMPRAS · ${bizName.toUpperCase()}* 🧾\n`;
+    msg += `${divider}\n`;
+    msg += `Estimado(a) *${customer.nombre}*,\n`;
+    msg += `Agradecemos tu preferencia. Este es el detalle de tus compras recientes:\n\n`;
     let total = 0;
     allCustomerSales
       .slice()
       .sort((a, b) => new Date(a.fecha).getTime() - new Date(b.fecha).getTime())
       .forEach((s) => {
-        const dt = new Date(s.fecha).toLocaleDateString('es-MX');
-        msg += `• *${dt}* (${getFormattedTicketCode(s)})\n`;
-        (s.items || []).forEach((it) => {
-          msg += `  - ${it.qty}x ${it.nombre} (${formatCurrency(it.price)}) — ${formatCurrency(it.price * it.qty)}\n`;
+        const dt = new Date(s.fecha).toLocaleDateString('es-MX', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
         });
-        msg += `  Subtotal: ${formatCurrency(s.total)}\n\n`;
+        msg += `*${getFormattedTicketCode(s)}* · ${dt}\n`;
+        (s.items || []).forEach((it) => {
+          const unitHint = it.qty > 1 ? ` (${formatCurrency(it.price)} c/u)` : '';
+          msg += `  · ${it.qty}x ${it.nombre}${unitHint} — ${formatCurrency(it.price * it.qty)}\n`;
+        });
+        msg += `  Subtotal del ticket: *${formatCurrency(s.total)}*\n\n`;
         total += s.total || 0;
       });
-    msg += `*Total comprado:* ${formatCurrency(total)}\n\n¡Muchas gracias por tu preferencia!`;
+    msg += `${divider}\n`;
+    msg += `*Total acumulado: ${formatCurrency(total)}*\n\n`;
+    msg += `Gracias por elegir *${bizName}*. ¡Será un gusto atenderte nuevamente!`;
     return msg;
   }
 
-  let msg = `Hola *${customer.nombre}*, esperamos que estés muy bien.\n\n`;
-  msg += `Te compartimos el detalle consolidado de tu cuenta en *${bizName}*:\n\n`;
+  let msg = `*ESTADO DE CUENTA · ${bizName.toUpperCase()}* 🧾\n`;
+  msg += `${divider}\n`;
+  msg += `Estimado(a) *${customer.nombre}*,\n`;
+  msg += `Te compartimos el resumen actualizado de tu cuenta:\n\n`;
 
   let grandTotal = 0;
   pendingSales
     .slice()
     .sort((a, b) => new Date(a.fecha).getTime() - new Date(b.fecha).getTime())
     .forEach((s) => {
-      const dt = new Date(s.fecha).toLocaleDateString('es-MX');
+      const dt = new Date(s.fecha).toLocaleDateString('es-MX', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      });
       const paid = Math.max(0, (s.total || 0) - (s.pendiente || 0));
-      msg += `• *${dt}* (${getFormattedTicketCode(s)})\n`;
+      msg += `*${getFormattedTicketCode(s)}* · ${dt}\n`;
       (s.items || []).forEach((it) => {
-        msg += `  - ${it.qty}x ${it.nombre} (${formatCurrency(it.price)}) — ${formatCurrency(it.price * it.qty)}\n`;
+        const unitHint = it.qty > 1 ? ` (${formatCurrency(it.price)} c/u)` : '';
+        msg += `  · ${it.qty}x ${it.nombre}${unitHint} — ${formatCurrency(it.price * it.qty)}\n`;
       });
       if (paid > 0) {
-        msg += `  Abonado: ${formatCurrency(paid)} · Pendiente: ${formatCurrency(s.pendiente)}\n\n`;
+        msg += `  Abonado: ${formatCurrency(paid)} · Saldo: *${formatCurrency(s.pendiente)}*\n\n`;
       } else {
-        msg += `  Ticket: ${formatCurrency(s.pendiente)}\n\n`;
+        msg += `  Saldo del ticket: *${formatCurrency(s.pendiente)}*\n\n`;
       }
       grandTotal += s.pendiente || 0;
     });
@@ -441,16 +499,17 @@ export function buildDebtWhatsAppMessage(
     grandTotal = customer.deuda || 0;
   }
 
-  msg += `------------------------\n`;
-  msg += `*Total pendiente: ${formatCurrency(grandTotal)}*\n\n`;
-  msg += `Cuando gustes puedes pasar o transferir para poner tu cuenta al día:\n`;
-  msg += `• Institución: ${bankInfo.bank}\n`;
-  msg += `• Beneficiario: ${bankInfo.owner}\n`;
-  msg += `• CLABE: ${bankInfo.clabe}\n`;
+  msg += `${divider}\n`;
+  msg += `*Saldo total pendiente: ${formatCurrency(grandTotal)}*\n\n`;
+  msg += `🏦 *Datos para transferencia (SPEI)*\n`;
+  msg += `· Institución: ${bankInfo.bank}\n`;
+  msg += `· Titular: ${bankInfo.owner}\n`;
+  msg += `· CLABE: \`${bankInfo.clabe}\`\n`;
   if (bankInfo.account) {
-    msg += `• Cuenta: ${bankInfo.account}\n`;
+    msg += `· Cuenta: \`${bankInfo.account}\`\n`;
   }
-  msg += `\n¡Muchas gracias por tu confianza y preferencia!`;
+  msg += `\nPuedes realizar tu pago en sucursal o mediante transferencia enviándonos tu comprobante.\n`;
+  msg += `¡Muchas gracias por tu preferencia!`;
   return msg;
 }
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, MessageCircle, Send, X } from 'lucide-react';
+import { CheckCircle2, MessageCircle, Printer, Send, X } from 'lucide-react';
 import type { BusinessId, Customer, Sale } from '../types/pos';
 import {
   buildSaleWhatsAppMessage,
@@ -12,14 +12,20 @@ interface PostCheckoutModalProps {
   sale: Sale | null;
   business: BusinessId;
   customers: Customer[];
+  ticketSubtitle?: string;
+  ticketFooter?: string;
   onClose: () => void;
+  onPrintSale?: (sale: Sale) => void;
 }
 
 export const PostCheckoutModal: React.FC<PostCheckoutModalProps> = ({
   sale,
   business,
   customers,
+  ticketSubtitle,
+  ticketFooter,
   onClose,
+  onPrintSale,
 }) => {
   const [customPhone, setCustomPhone] = useState('');
   const [askPhone, setAskPhone] = useState(false);
@@ -38,13 +44,13 @@ export const PostCheckoutModal: React.FC<PostCheckoutModalProps> = ({
   const hasSavedPhone = savedPhone.length >= 10;
 
   const handleSendWhatsApp = (phoneToUse?: string | null) => {
-    const msg = buildSaleWhatsAppMessage(sale, business);
+    const msg = buildSaleWhatsAppMessage(sale, business, { ticketSubtitle, ticketFooter });
     openWhatsAppUrl(msg, phoneToUse);
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-md space-y-4 rounded-3xl border border-slate-800 bg-slate-900 p-6">
+      <div className="surface-card w-full max-w-md space-y-4 rounded-2xl border border-slate-800 bg-slate-900 p-6">
         <div className="flex items-start justify-between">
           <div className="flex items-center gap-3">
             <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-emerald-500/30 bg-emerald-500/15 text-emerald-400">
@@ -75,6 +81,20 @@ export const PostCheckoutModal: React.FC<PostCheckoutModalProps> = ({
             <div className="flex justify-between">
               <span className="text-slate-400">Mesa</span>
               <span className="font-semibold text-amber-400">{sale.mesa}</span>
+            </div>
+          )}
+          {sale.nota && (
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-400">Nota</span>
+              <span className="truncate font-medium text-slate-200">{sale.nota}</span>
+            </div>
+          )}
+          {(sale.descuento || 0) > 0 && (
+            <div className="flex justify-between">
+              <span className="text-slate-400">Descuento</span>
+              <span className="font-mono font-semibold text-amber-400 tabular-nums">
+                -{formatCurrency(sale.descuento || 0)}
+              </span>
             </div>
           )}
           <div className="flex justify-between border-t border-slate-800 pt-2">
@@ -137,6 +157,16 @@ export const PostCheckoutModal: React.FC<PostCheckoutModalProps> = ({
 
           {!askPhone ? (
             <div className="flex gap-2">
+              {onPrintSale && (
+                <button
+                  type="button"
+                  onClick={() => onPrintSale(sale)}
+                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-slate-700 bg-slate-800 px-3.5 text-xs font-semibold text-indigo-300 hover:bg-slate-700"
+                >
+                  <Printer className="h-4 w-4" />
+                  <span>Imprimir</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setAskPhone(true)}

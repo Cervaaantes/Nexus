@@ -9,7 +9,16 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import type { BusinessId, Expense, Merma, Product, Sale } from '../types/pos';
+import type {
+  BusinessId,
+  Entrada,
+  Expense,
+  FinanzasSubTab,
+  Merma,
+  Product,
+  Sale,
+  ThemeMode,
+} from '../types/pos';
 import {
   exportSalesCSV,
   formatCurrency,
@@ -21,13 +30,28 @@ import {
 } from '../utils/posHelpers';
 import { DateMonthBar } from '../components/DateMonthBar';
 import { SearchBar } from '../components/SearchBar';
+import { ReinversionView } from './ReinversionView';
 
 interface FinanzasViewProps {
   business: BusinessId;
+  themeMode?: ThemeMode;
+  activeSubTab: FinanzasSubTab;
+  onChangeSubTab: (sub: FinanzasSubTab) => void;
   products: Product[];
+  entradas: Entrada[];
   sales: Sale[];
   expenses: Expense[];
   mermas: Merma[];
+  categories: string[];
+  onAdjustBatch?: (params: {
+    entrada: Entrada;
+    product?: Product;
+    currentRemaining: number;
+    newRemaining: number;
+    syncStock: boolean;
+    reasonMode: 'ventas' | 'merma';
+    motivo?: string;
+  }) => void;
 }
 
 type PeriodType = 'hoy' | 'semana' | 'mes' | 'anio' | 'custom' | 'customDate' | 'todos';
@@ -45,11 +69,18 @@ const SHORT_DAYS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 
 export const FinanzasView: React.FC<FinanzasViewProps> = ({
   business,
+  themeMode = 'dark',
+  activeSubTab,
+  onChangeSubTab,
   products,
+  entradas,
   sales,
   expenses,
   mermas,
+  categories,
+  onAdjustBatch,
 }) => {
+  const isLight = themeMode === 'light';
   const [period, setPeriod] = useState<PeriodType>('hoy');
   const [monthDate, setMonthDate] = useState(() => new Date());
   const [exactDate, setExactDate] = useState('');
@@ -264,68 +295,134 @@ export const FinanzasView: React.FC<FinanzasViewProps> = ({
 
   return (
     <section className="flex-1 space-y-4 overflow-y-auto p-3 sm:p-6">
-      <div className="flex flex-col justify-between gap-3 border-b border-slate-800 pb-3 lg:flex-row lg:items-center">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="font-display text-lg font-bold text-white sm:text-xl">Finanzas</h2>
-          <button
-            type="button"
-            onClick={() => exportSalesCSV(sales, business)}
-            className="flex h-9 items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-950/60 px-3 text-xs font-bold text-emerald-300 hover:bg-emerald-900/60"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>CSV</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleCopyCorte}
-            className="flex h-9 items-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-950/60 px-3 text-xs font-bold text-indigo-300 hover:bg-indigo-900/60"
-          >
-            {copiedCorte ? (
-              <Check className="h-3.5 w-3.5 text-emerald-400" />
-            ) : (
-              <Copy className="h-3.5 w-3.5" />
-            )}
-            <span>{copiedCorte ? 'Copiado' : 'Corte'}</span>
-          </button>
+      <div className="flex flex-col gap-2.5 border-b border-slate-800 pb-3 xl:flex-row xl:items-center xl:justify-between">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h2 className="font-display text-lg font-bold text-white sm:text-xl">Finanzas</h2>
+            <div className="flex gap-1 rounded-2xl border border-slate-800 bg-slate-900 p-1 text-[11px] sm:text-xs">
+              <button
+                type="button"
+                onClick={() => onChangeSubTab('resumen')}
+                className={`min-h-[32px] rounded-xl px-2.5 font-bold transition-colors whitespace-nowrap sm:min-h-[34px] sm:px-3 ${
+                  activeSubTab === 'resumen'
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Resumen
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeSubTab('inversion')}
+                className={`min-h-[32px] rounded-xl px-2.5 font-bold transition-colors whitespace-nowrap sm:min-h-[34px] sm:px-3 ${
+                  activeSubTab === 'inversion'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Inversión
+              </button>
+            </div>
+          </div>
+
+          {activeSubTab === 'resumen' && (
+            <select
+              value={period}
+              onChange={(e) => {
+                const val = e.target.value as PeriodType;
+                if (val !== 'customDate') setExactDate('');
+                setPeriod(val);
+              }}
+              aria-label="Seleccionar período"
+              className="h-10 max-w-[104px] shrink-0 rounded-2xl border border-indigo-500/40 bg-indigo-600/15 px-2 text-xs font-bold text-indigo-300 focus:outline-none sm:max-w-none sm:px-3 xl:hidden"
+            >
+              <option value="hoy">Hoy</option>
+              <option value="semana">Semana</option>
+              <option value="mes">Mes</option>
+              <option value="anio">Año</option>
+              <option value="custom">Elegir mes</option>
+              <option value="customDate">Día exacto</option>
+              <option value="todos">Histórico</option>
+            </select>
+          )}
         </div>
 
-        <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto">
-          <select
-            value={period}
-            onChange={(e) => {
-              const val = e.target.value as PeriodType;
-              if (val !== 'customDate') setExactDate('');
-              setPeriod(val);
-            }}
-            className="h-10 shrink-0 rounded-2xl border border-indigo-500/40 bg-indigo-600/15 px-2.5 text-xs font-bold text-indigo-300 focus:outline-none sm:h-11 sm:px-3"
-          >
-            <option value="hoy">Hoy</option>
-            <option value="semana">Semana</option>
-            <option value="mes">Mes</option>
-            <option value="anio">Año</option>
-            <option value="custom">Elegir mes</option>
-            <option value="customDate">Día exacto</option>
-            <option value="todos">Histórico</option>
-          </select>
+        {activeSubTab === 'resumen' && (
+          <div className="flex flex-wrap items-center justify-between gap-1.5 sm:justify-end sm:gap-2">
+            <select
+              value={period}
+              onChange={(e) => {
+                const val = e.target.value as PeriodType;
+                if (val !== 'customDate') setExactDate('');
+                setPeriod(val);
+              }}
+              aria-label="Seleccionar período"
+              className="hidden h-11 shrink-0 rounded-2xl border border-indigo-500/40 bg-indigo-600/15 px-3 text-xs font-bold text-indigo-300 focus:outline-none xl:block"
+            >
+              <option value="hoy">Hoy</option>
+              <option value="semana">Semana</option>
+              <option value="mes">Mes</option>
+              <option value="anio">Año</option>
+              <option value="custom">Elegir mes</option>
+              <option value="customDate">Día exacto</option>
+              <option value="todos">Histórico</option>
+            </select>
 
-          <DateMonthBar
-            monthDate={monthDate}
-            exactDate={exactDate}
-            minDate={firstRecordDate}
-            hideHoy
-            onChangeMonth={(next) => {
-              setMonthDate(next);
-              setPeriod('custom');
-            }}
-            onChangeExactDate={(val) => {
-              setExactDate(val);
-              setPeriod(val ? 'customDate' : 'mes');
-            }}
-            accent="indigo"
-            className="shrink-0"
-          />
-        </div>
+            <DateMonthBar
+              monthDate={monthDate}
+              exactDate={exactDate}
+              minDate={firstRecordDate}
+              hideHoy
+              onChangeMonth={(next) => {
+                setMonthDate(next);
+                setPeriod('custom');
+              }}
+              onChangeExactDate={(val) => {
+                setExactDate(val);
+                setPeriod(val ? 'customDate' : 'mes');
+              }}
+              accent="indigo"
+              className="shrink-0"
+            />
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleCopyCorte}
+                className="flex h-10 items-center gap-1 rounded-2xl border border-indigo-500/40 bg-indigo-950/60 px-2.5 text-xs font-bold text-indigo-300 hover:bg-indigo-900/60 sm:h-11 sm:px-3"
+              >
+                {copiedCorte ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-400" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+                <span>{copiedCorte ? 'Copiado' : 'Corte'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => exportSalesCSV(sales, business)}
+                className="flex h-10 items-center gap-1 rounded-2xl border border-emerald-500/40 bg-emerald-950/60 px-2.5 text-xs font-bold text-emerald-300 hover:bg-emerald-900/60 sm:h-11 sm:px-3"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>CSV</span>
+              </button>
+            </div>
+          </div>
+        )}
       </div>
+
+      {activeSubTab === 'inversion' ? (
+        <ReinversionView
+          embedded
+          products={products}
+          entradas={entradas}
+          sales={sales}
+          mermas={mermas}
+          categories={categories}
+          onAdjustBatch={onAdjustBatch}
+        />
+      ) : (
+        <>
 
       {/* 4 KPI Cards */}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
@@ -336,6 +433,10 @@ export const FinanzasView: React.FC<FinanzasViewProps> = ({
           <p className="mt-1 font-mono text-lg font-bold text-indigo-400 tabular-nums sm:text-xl">
             {formatCurrency(totalVentas)}
           </p>
+          <span className="mt-0.5 block font-mono text-[10px] text-slate-500 tabular-nums">
+            {ticketCount} {ticketCount === 1 ? 'ticket' : 'tickets'} · Prom.{' '}
+            {formatCurrency(ticketCount > 0 ? totalVentas / ticketCount : 0)}
+          </span>
         </div>
 
         <div className="surface-card rounded-2xl border border-amber-500/20 bg-slate-900/90 p-3.5">
@@ -343,6 +444,9 @@ export const FinanzasView: React.FC<FinanzasViewProps> = ({
           <p className="mt-1 font-mono text-lg font-bold text-amber-400 tabular-nums sm:text-xl">
             {formatCurrency(totalCosto)}
           </p>
+          <span className="mt-0.5 block font-mono text-[10px] text-slate-500 tabular-nums">
+            {totalVentas > 0 ? Math.round((totalCosto / totalVentas) * 100) : 0}% sobre venta
+          </span>
         </div>
 
         <div className="surface-card rounded-2xl border border-rose-500/20 bg-slate-900/90 p-3.5">
@@ -350,6 +454,7 @@ export const FinanzasView: React.FC<FinanzasViewProps> = ({
           <p className="mt-1 font-mono text-lg font-bold text-rose-400 tabular-nums sm:text-xl">
             {formatCurrency(totalGastosMermas)}
           </p>
+          <span className="mt-0.5 block text-[10px] text-slate-500">Egresos del período</span>
         </div>
 
         <div className="surface-card rounded-2xl border border-emerald-500/35 bg-emerald-950/25 p-3.5">
@@ -361,6 +466,10 @@ export const FinanzasView: React.FC<FinanzasViewProps> = ({
           >
             {formatCurrency(gananciaNeta)}
           </p>
+          <span className="mt-0.5 block font-mono text-[10px] text-slate-500 tabular-nums">
+            Margen bruto{' '}
+            {totalVentas > 0 ? Math.round(((totalVentas - totalCosto) / totalVentas) * 100) : 0}%
+          </span>
         </div>
       </div>
 
@@ -388,17 +497,21 @@ export const FinanzasView: React.FC<FinanzasViewProps> = ({
               data={last7DaysData}
               margin={{ top: 10, right: 14, left: -8, bottom: 4 }}
             >
-              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#1e293b" />
+              <CartesianGrid
+                strokeDasharray="3 3"
+                vertical={false}
+                stroke={isLight ? '#e2e8f0' : '#1e293b'}
+              />
               <XAxis
                 dataKey="label"
-                stroke="#64748b"
+                stroke={isLight ? '#475569' : '#64748b'}
                 fontSize={11}
                 tickLine={false}
                 axisLine={false}
                 dy={6}
               />
               <YAxis
-                stroke="#64748b"
+                stroke={isLight ? '#475569' : '#64748b'}
                 fontSize={11}
                 tickLine={false}
                 axisLine={false}
@@ -410,12 +523,18 @@ export const FinanzasView: React.FC<FinanzasViewProps> = ({
                 }
               />
               <Tooltip
-                cursor={{ stroke: '#334155', strokeDasharray: '4 4' }}
+                cursor={{ stroke: isLight ? '#cbd5e1' : '#334155', strokeDasharray: '4 4' }}
                 content={({ active, payload }) => {
                   if (!active || !payload || payload.length === 0) return null;
                   const pt = payload[0].payload as DailyChartPoint;
                   return (
-                    <div className="rounded-xl border border-slate-700 bg-slate-950/95 px-3 py-2 shadow-xl backdrop-blur-md">
+                    <div
+                      className={`rounded-xl border px-3 py-2 shadow-xl backdrop-blur-md ${
+                        isLight
+                          ? 'border-slate-200 bg-white/95'
+                          : 'border-slate-700 bg-slate-950/95'
+                      }`}
+                    >
                       <p className="text-[11px] font-semibold capitalize text-slate-400">
                         {pt.fullDate}
                       </p>
@@ -432,10 +551,20 @@ export const FinanzasView: React.FC<FinanzasViewProps> = ({
               <Line
                 type="monotone"
                 dataKey="ventas"
-                stroke="#34d399"
+                stroke={isLight ? '#059669' : '#34d399'}
                 strokeWidth={2.5}
-                dot={{ r: 3.5, fill: '#020617', stroke: '#34d399', strokeWidth: 2 }}
-                activeDot={{ r: 5.5, fill: '#34d399', stroke: '#020617', strokeWidth: 2 }}
+                dot={{
+                  r: 3.5,
+                  fill: isLight ? '#ffffff' : '#020617',
+                  stroke: isLight ? '#059669' : '#34d399',
+                  strokeWidth: 2,
+                }}
+                activeDot={{
+                  r: 5.5,
+                  fill: isLight ? '#059669' : '#34d399',
+                  stroke: isLight ? '#ffffff' : '#020617',
+                  strokeWidth: 2,
+                }}
               />
             </LineChart>
           </ResponsiveContainer>
@@ -530,6 +659,8 @@ export const FinanzasView: React.FC<FinanzasViewProps> = ({
           </div>
         )}
       </div>
+        </>
+      )}
     </section>
   );
 };

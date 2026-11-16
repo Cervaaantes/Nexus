@@ -15,7 +15,7 @@ export default defineConfig(() => {
         manifest: {
           id: '/',
           name: 'Nexus POS & Bar',
-          short_name: 'Nexus POS',
+          short_name: 'Nexus',
           description: 'Punto de venta multi-sucursal Offline-First con inventario PEPS y sincronización en tiempo real.',
           theme_color: '#040710',
           background_color: '#040710',

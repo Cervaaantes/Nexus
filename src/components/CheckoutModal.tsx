@@ -8,6 +8,9 @@ interface CheckoutModalProps {
   open: boolean;
   business: BusinessId;
   total: number;
+  subtotal?: number;
+  discount?: number;
+  note?: string;
   customers: Customer[];
   selectedCustomerId: string;
   initialMethod?: PaymentMethod;
@@ -34,6 +37,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   open,
   business,
   total,
+  subtotal,
+  discount = 0,
+  note = '',
   customers,
   selectedCustomerId,
   initialMethod = 'Efectivo',
@@ -74,6 +80,23 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const isCreditBlocked = method === 'Crédito' && selectedCustomerId === 'General';
   const bankInfo = BANK_DATA[business];
 
+  // Dynamic smart cash denominations relevant to total
+  const smartBills = Array.from(
+    new Set(
+      [
+        Math.ceil(total / 50) * 50,
+        Math.ceil(total / 100) * 100,
+        50,
+        100,
+        200,
+        500,
+        1000,
+      ].filter((v) => v > total)
+    )
+  )
+    .sort((a, b) => a - b)
+    .slice(0, 4);
+
   // Explicit click-only confirmation (Enter key NEVER submits checkout)
   const handleConfirmClick = async () => {
     if (isCreditBlocked || isSubmitting) return;
@@ -96,7 +119,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             (e.target as HTMLInputElement).blur();
           }
         }}
-        className="surface-card w-full max-w-md space-y-4 rounded-3xl border border-white/[0.08] bg-slate-900/95 p-5 backdrop-blur-xl sm:p-6"
+        className="surface-card w-full max-w-md space-y-4 rounded-2xl border border-white/[0.08] bg-slate-900/95 p-5 backdrop-blur-xl sm:p-6"
       >
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">
           <h3 className="font-display text-base font-bold text-white">Cobrar Ticket</h3>
@@ -145,6 +168,32 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             </div>
           )}
 
+          {(discount > 0 || note.trim()) && (
+            <div className="space-y-1 border-t border-slate-800 pt-2 text-xs">
+              {discount > 0 && (
+                <>
+                  <div className="flex justify-between text-slate-400">
+                    <span>Subtotal</span>
+                    <span className="font-mono tabular-nums">
+                      {formatCurrency(subtotal ?? total + discount)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-amber-400">
+                    <span>Descuento aplicado</span>
+                    <span className="font-mono font-semibold tabular-nums">
+                      -{formatCurrency(discount)}
+                    </span>
+                  </div>
+                </>
+              )}
+              {note.trim() && (
+                <p className="truncate text-[11px] text-slate-400">
+                  Nota: <span className="text-slate-200">{note}</span>
+                </p>
+              )}
+            </div>
+          )}
+
           <div className="flex items-baseline justify-between border-t border-slate-800 pt-2.5">
             <span className="text-xs font-medium text-slate-400">Total a cobrar</span>
             <span className="font-mono text-2xl font-bold text-emerald-400 tabular-nums">
@@ -164,7 +213,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   key={m.value}
                   type="button"
                   onClick={() => setMethod(m.value)}
-                  className={`flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-2xl border px-2 py-2 text-xs font-bold transition-all ${
+                  className={`flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl border px-2 py-2 text-xs font-bold transition-all ${
                     active
                       ? m.value === 'Crédito'
                         ? 'btn-premium-amber border-amber-400/50 text-white'
@@ -207,7 +256,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               >
                 Exacto
               </button>
-              {[50, 100, 200, 500].map((bill) => (
+              {smartBills.map((bill) => (
                 <button
                   key={bill}
                   type="button"

@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Boxes,
   ChevronDown,
   ChevronRight,
+  Filter,
   Layers,
   Minus,
   Plus,
@@ -15,6 +16,7 @@ import {
   getCostPrice,
   getEarliestDate,
   getSalePrice,
+  isItemCombo,
   isItemPrepared,
   isItemUnlimited,
   MONTH_NAMES,
@@ -40,6 +42,7 @@ interface ReinversionViewProps {
   mermas: Merma[];
   categories: string[];
   onAdjustBatch?: (params: AdjustBatchPayload) => void;
+  embedded?: boolean;
 }
 
 interface BatchMetrics {
@@ -77,9 +80,12 @@ export const ReinversionView: React.FC<ReinversionViewProps> = ({
   mermas,
   categories,
   onAdjustBatch,
+  embedded = false,
 }) => {
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState('Todas');
+  const [catOpen, setCatOpen] = useState(false);
+  const catRef = useRef<HTMLDivElement>(null);
   const [viewMode, setViewMode] = useState<'productos' | 'lotes'>('productos');
   const [statusFilter, setStatusFilter] = useState<'todos' | 'activos' | 'liquidados'>('todos');
   const [monthMode, setMonthMode] = useState<'todos' | 'mes'>('todos');
@@ -90,6 +96,17 @@ export const ReinversionView: React.FC<ReinversionViewProps> = ({
   const [adjustSyncStock, setAdjustSyncStock] = useState<boolean>(true);
   const [adjustReasonMode, setAdjustReasonMode] = useState<'ventas' | 'merma'>('ventas');
   const [adjustMotivo, setAdjustMotivo] = useState<string>('');
+
+  useEffect(() => {
+    if (!catOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (catRef.current && !catRef.current.contains(e.target as Node)) {
+        setCatOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [catOpen]);
 
   const firstEntradaDate = useMemo(
     () => getEarliestDate(entradas.map((e) => e.fecha)),
@@ -138,7 +155,45 @@ export const ReinversionView: React.FC<ReinversionViewProps> = ({
 
     sortedSales.forEach((s) => {
       (s.items || []).forEach((it) => {
-        if (it.loteDeductions && it.loteDeductions.length > 0) {
+        if (it.comboDeductions && it.comboDeductions.length > 0) {
+          const lineRev = (it.price || 0) * Math.max(1, Number(it.qty || 1));
+          const weights = it.comboDeductions.map((cd) => {
+            const compProd = productById[cd.productId];
+            const saleW = compProd ? getSalePrice(compProd) : 0;
+            return (saleW > 0 ? saleW : 1) * Math.max(1, Number(cd.qtyPerCombo || 1));
+          });
+          const totalWeight = weights.reduce((a, b) => a + b, 0);
+
+          it.comboDeductions.forEach((cd, cdIdx) => {
+            const share =
+              totalWeight > 0 ? weights[cdIdx] / totalWeight : 1 / it.comboDeductions!.length;
+            const compRev = lineRev * share;
+            const compTotalQty = Math.max(1, Number(cd.qtyPerCombo || 1)) * Math.max(1, Number(it.qty || 1));
+
+            if (cd.loteDeductions && cd.loteDeductions.length > 0) {
+              const sumLotQty = cd.loteDeductions.reduce((acc, ld) => acc + ld.qty, 0);
+              cd.loteDeductions.forEach((ld) => {
+                if (!salesByEntrada[ld.entradaId]) {
+                  salesByEntrada[ld.entradaId] = { qty: 0, rev: 0, cost: 0 };
+                }
+                const lotRev = sumLotQty > 0 ? compRev * (ld.qty / sumLotQty) : 0;
+                salesByEntrada[ld.entradaId].qty += ld.qty;
+                salesByEntrada[ld.entradaId].rev += lotRev;
+                salesByEntrada[ld.entradaId].cost += ld.qty * (ld.costoUnitario || 0);
+              });
+            } else {
+              const compProd = productById[cd.productId];
+              const { key } = resolveProductKey(cd.productId, compProd?.nombre);
+              if (key) {
+                if (!untrackedSalesByProd[key]) untrackedSalesByProd[key] = [];
+                untrackedSalesByProd[key].push({
+                  qtyLeft: compTotalQty,
+                  unitPrice: compTotalQty > 0 ? compRev / compTotalQty : 0,
+                });
+              }
+            }
+          });
+        } else if (it.loteDeductions && it.loteDeductions.length > 0) {
           it.loteDeductions.forEach((ld) => {
             if (!salesByEntrada[ld.entradaId]) {
               salesByEntrada[ld.entradaId] = { qty: 0, rev: 0, cost: 0 };
@@ -194,7 +249,7 @@ export const ReinversionView: React.FC<ReinversionViewProps> = ({
       const rawName = e.productoNombre || (e as { nombre?: string }).nombre || 'Producto';
       const { prod, key } = resolveProductKey(e.productoId, rawName);
       if (!key) return;
-      if (prod && (prod.isRecipe || isItemPrepared(prod) || isItemUnlimited(prod))) {
+      if (prod && (prod.isRecipe || isItemPrepared(prod) || isItemUnlimited(prod) || isItemCombo(prod))) {
         return;
       }
       if (!entradasByProd[key]) entradasByProd[key] = [];
@@ -473,15 +528,24 @@ export const ReinversionView: React.FC<ReinversionViewProps> = ({
     setAdjustTarget(null);
   };
 
+  const WrapperTag = embedded ? 'div' : 'section';
+  const wrapperClass = embedded ? 'space-y-4' : 'flex-1 space-y-4 overflow-y-auto p-3 sm:p-6';
+
   return (
-    <section className="flex-1 space-y-4 overflow-y-auto p-3 sm:p-6">
-      <div className="flex flex-col justify-between gap-3 border-b border-slate-800 pb-3 sm:flex-row sm:items-center">
+    <WrapperTag className={wrapperClass}>
+      <div
+        className={`flex flex-col justify-between gap-3 sm:flex-row sm:items-center ${
+          embedded ? '' : 'border-b border-slate-800 pb-3'
+        }`}
+      >
         <div className="flex items-center gap-2.5">
-          <Boxes className="h-5 w-5 text-emerald-400" />
+          {!embedded && <Boxes className="h-5 w-5 text-emerald-400" />}
           <div>
-            <h2 className="font-display text-lg font-bold text-white sm:text-xl">
-              Inversión por Lotes (PEPS)
-            </h2>
+            {!embedded && (
+              <h2 className="font-display text-lg font-bold text-white sm:text-xl">
+                Inversión por Lotes (PEPS)
+              </h2>
+            )}
             <p className="text-xs text-slate-400">
               Capital a separar y ganancia acumulada ·{' '}
               <span className="font-semibold text-indigo-300">{activePeriodLabel}</span>
@@ -550,64 +614,92 @@ export const ReinversionView: React.FC<ReinversionViewProps> = ({
         </div>
       </div>
 
-      {/* Filters Row (Search, Month Filter, Category, Status) */}
+      {/* Filters Row (Search + Funnel Category, Month Filter, Status) */}
       <div className="flex flex-wrap items-center gap-2">
-        <SearchBar
-          value={search}
-          onChange={setSearch}
-          placeholder="Buscar producto..."
-          className="w-full sm:w-56"
-        />
+        <div className="flex w-full items-center gap-2 sm:w-auto">
+          <SearchBar
+            value={search}
+            onChange={setSearch}
+            placeholder="Buscar producto..."
+            className="min-w-0 flex-1 sm:w-52 sm:flex-initial"
+          />
+
+          <div ref={catRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setCatOpen((v) => !v)}
+              aria-label="Filtrar categoría"
+              title={catFilter === 'Todas' ? 'Categoría' : `Cat: ${catFilter}`}
+              className={`flex h-10 w-10 items-center justify-center rounded-2xl border transition-colors sm:h-11 sm:w-11 ${
+                catFilter !== 'Todas'
+                  ? 'border-indigo-400/60 bg-indigo-600/25 text-indigo-300'
+                  : 'border-white/[0.07] bg-slate-900 text-slate-200 hover:bg-slate-800'
+              }`}
+            >
+              <Filter className="h-4 w-4" />
+            </button>
+            {catOpen && (
+              <div className="absolute right-0 top-[calc(100%+6px)] z-50 max-h-60 w-48 overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-1.5 shadow-2xl">
+                {['Todas', ...categories].map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => {
+                      setCatFilter(c);
+                      setCatOpen(false);
+                    }}
+                    className={`block w-full rounded-xl px-3 py-2 text-left text-xs font-medium transition-colors ${
+                      catFilter === c
+                        ? 'bg-indigo-600 text-white'
+                        : 'text-slate-200 hover:bg-slate-800'
+                    }`}
+                  >
+                    {c === 'Todas' ? 'Todas las categorías' : c}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
 
         {/* Month Filter (single compact row) */}
-        <DateMonthBar
-          monthDate={selectedMonth}
-          exactDate=""
-          minDate={firstEntradaDate}
-          showTodos
-          todosActive={monthMode === 'todos'}
-          onSelectTodos={() => setMonthMode('todos')}
-          hideHoy
-          hideDatePicker
-          onChangeMonth={(next) => {
-            setSelectedMonth(next);
-            setMonthMode('mes');
-          }}
-          onChangeExactDate={() => {}}
-          accent="indigo"
-        />
+        <div className="flex items-center gap-1.5">
+          <DateMonthBar
+            monthDate={selectedMonth}
+            exactDate=""
+            minDate={firstEntradaDate}
+            showTodos
+            todosActive={monthMode === 'todos'}
+            onSelectTodos={() => setMonthMode('todos')}
+            hideHoy
+            hideDatePicker
+            onChangeMonth={(next) => {
+              setSelectedMonth(next);
+              setMonthMode('mes');
+            }}
+            onChangeExactDate={() => {}}
+            accent="indigo"
+          />
 
-        <button
-          type="button"
-          onClick={() => {
-            setSelectedMonth(new Date());
-            setMonthMode('mes');
-          }}
-          className={`h-10 rounded-2xl border px-3 text-xs font-bold transition-colors whitespace-nowrap sm:h-11 ${
-            monthMode === 'mes' &&
-            selectedMonth.getMonth() === new Date().getMonth() &&
-            selectedMonth.getFullYear() === new Date().getFullYear()
-              ? 'border-indigo-400/50 bg-indigo-600 text-white'
-              : 'border-white/[0.07] bg-slate-900/90 text-slate-300 hover:text-white'
-          }`}
-        >
-          Este mes
-        </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedMonth(new Date());
+              setMonthMode('mes');
+            }}
+            className={`h-10 rounded-2xl border px-2.5 text-xs font-bold transition-colors whitespace-nowrap sm:h-11 sm:px-3 ${
+              monthMode === 'mes' &&
+              selectedMonth.getMonth() === new Date().getMonth() &&
+              selectedMonth.getFullYear() === new Date().getFullYear()
+                ? 'border-indigo-400/50 bg-indigo-600 text-white'
+                : 'border-white/[0.07] bg-slate-900/90 text-slate-300 hover:text-white'
+            }`}
+          >
+            Este mes
+          </button>
+        </div>
 
-        <select
-          value={catFilter}
-          onChange={(e) => setCatFilter(e.target.value)}
-          className="h-11 flex-1 rounded-2xl border border-slate-800 bg-slate-900 px-3 text-xs font-semibold text-slate-200 focus:outline-none sm:flex-initial"
-        >
-          <option value="Todas">Cat: Todas</option>
-          {categories.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
-
-        <div className="flex h-11 w-full items-center gap-1 rounded-2xl border border-slate-800 bg-slate-900 p-1 text-xs sm:w-auto">
+        <div className="flex h-10 w-full items-center gap-1 rounded-2xl border border-slate-800 bg-slate-900 p-1 text-xs sm:h-11 sm:w-auto">
           {[
             { id: 'todos', label: 'Todos' },
             { id: 'activos', label: 'En curso' },
@@ -617,7 +709,7 @@ export const ReinversionView: React.FC<ReinversionViewProps> = ({
               key={st.id}
               type="button"
               onClick={() => setStatusFilter(st.id as 'todos' | 'activos' | 'liquidados')}
-              className={`h-9 flex-1 rounded-xl px-3 font-semibold transition-colors whitespace-nowrap sm:flex-initial ${
+              className={`h-8 flex-1 rounded-xl px-3 font-semibold transition-colors whitespace-nowrap sm:h-9 sm:flex-initial ${
                 statusFilter === st.id
                   ? 'bg-indigo-600 text-white'
                   : 'text-slate-400 hover:text-white'
@@ -1044,6 +1136,6 @@ export const ReinversionView: React.FC<ReinversionViewProps> = ({
           </form>
         </div>
       )}
-    </section>
+    </WrapperTag>
   );
 };

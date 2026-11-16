@@ -322,11 +322,11 @@ export const DateMonthBar: React.FC<DateMonthBarProps> = ({
             aria-expanded={pickerOpen}
             className={`flex h-8 items-center gap-1 rounded-xl border px-2 text-[11px] font-bold whitespace-nowrap shadow-sm transition-colors ${
               exactDate || pickerOpen
-                ? styles.calActive
-                : 'border-slate-300/60 bg-slate-600/85 text-white hover:border-white/75 hover:bg-slate-500/90'
+                ? `cal-btn-active bg-indigo-600 border-indigo-400 text-white`
+                : 'cal-btn-idle'
             }`}
           >
-            <Calendar className="h-4 w-4 shrink-0 text-white" />
+            <Calendar className="h-4 w-4 shrink-0" />
             {exactDate && <span className="font-mono tabular-nums">{formatShortExact(exactDate)}</span>}
           </button>
 
@@ -336,7 +336,7 @@ export const DateMonthBar: React.FC<DateMonthBarProps> = ({
               onClick={() => onChangeExactDate('')}
               title="Quitar fecha"
               aria-label="Quitar fecha"
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-rose-300 hover:bg-slate-700/80"
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-rose-400 hover:bg-slate-700/80"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -356,7 +356,7 @@ export const DateMonthBar: React.FC<DateMonthBarProps> = ({
               role="dialog"
               aria-label="Seleccionar fecha"
               style={{ top: popoverPos.top, left: popoverPos.left, width: POPOVER_WIDTH }}
-              className="fixed z-[121] rounded-2xl border border-slate-400/40 bg-slate-800 p-3 text-slate-100 shadow-2xl shadow-black/70"
+              className="fixed z-[121] rounded-2xl border border-slate-500/40 bg-slate-900 p-3 text-slate-100 shadow-2xl shadow-black/50"
             >
               <div className="mb-2.5 flex items-center justify-between gap-1">
                 <button
@@ -369,7 +369,7 @@ export const DateMonthBar: React.FC<DateMonthBarProps> = ({
                     )
                   }
                   aria-label="Mes anterior del calendario"
-                  className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-700/80 text-slate-100 hover:bg-slate-600 disabled:cursor-not-allowed disabled:opacity-30"
+                  className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-800 text-slate-100 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-30"
                 >
                   <ChevronLeft className="h-4 w-4" />
                 </button>
@@ -386,13 +386,13 @@ export const DateMonthBar: React.FC<DateMonthBarProps> = ({
                     )
                   }
                   aria-label="Mes siguiente del calendario"
-                  className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-700/80 text-slate-100 hover:bg-slate-600 disabled:cursor-not-allowed disabled:opacity-30"
+                  className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-800 text-slate-100 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-30"
                 >
                   <ChevronRight className="h-4 w-4" />
                 </button>
               </div>
 
-              <div className="mb-1 grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-slate-300">
+              <div className="mb-1 grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-slate-400">
                 {WEEK_DAYS.map((d, idx) => (
                   <span key={`${d}-${idx}`} className="py-1">
                     {d}
@@ -418,10 +418,10 @@ export const DateMonthBar: React.FC<DateMonthBarProps> = ({
                           : isSelected
                             ? styles.daySelected
                             : isToday
-                              ? 'bg-slate-700/90 font-bold text-sky-300 ring-1 ring-sky-400/80 hover:bg-slate-600'
+                              ? 'bg-slate-800 font-bold text-indigo-300 ring-1 ring-indigo-400/70 hover:bg-slate-700'
                               : cell.inMonth
-                                ? 'text-slate-100 hover:bg-slate-700'
-                                : 'text-slate-400/60 hover:bg-slate-700/50 hover:text-slate-200'
+                                ? 'text-slate-100 hover:bg-slate-800'
+                                : 'text-slate-400/60 hover:bg-slate-800/60 hover:text-slate-200'
                       }`}
                     >
                       {cell.dayNum}
@@ -430,11 +430,11 @@ export const DateMonthBar: React.FC<DateMonthBarProps> = ({
                 })}
               </div>
 
-              <div className="mt-2.5 flex items-center justify-between border-t border-slate-600/50 pt-2">
+              <div className="mt-2.5 flex items-center justify-between border-t border-slate-800 pt-2">
                 <button
                   type="button"
                   onClick={() => selectDateAndClose(todayKey)}
-                  className="rounded-lg bg-slate-700 px-2.5 py-1 text-[11px] font-bold text-sky-300 hover:bg-slate-600 hover:text-white"
+                  className="rounded-lg bg-slate-800 px-2.5 py-1 text-[11px] font-bold text-indigo-300 hover:bg-slate-700"
                 >
                   Hoy
                 </button>
@@ -445,7 +445,7 @@ export const DateMonthBar: React.FC<DateMonthBarProps> = ({
                       onChangeExactDate('');
                       setPickerOpen(false);
                     }}
-                    className="rounded-lg px-2.5 py-1 text-[11px] font-bold text-rose-300 hover:bg-slate-700"
+                    className="rounded-lg px-2.5 py-1 text-[11px] font-bold text-rose-400 hover:bg-slate-800"
                   >
                     Quitar fecha
                   </button>
@@ -453,7 +453,7 @@ export const DateMonthBar: React.FC<DateMonthBarProps> = ({
                   <button
                     type="button"
                     onClick={() => setPickerOpen(false)}
-                    className="rounded-lg px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:bg-slate-700"
+                    className="rounded-lg px-2.5 py-1 text-[11px] font-semibold text-slate-400 hover:bg-slate-800"
                   >
                     Cerrar
                   </button>

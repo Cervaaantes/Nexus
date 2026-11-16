@@ -8,9 +8,14 @@ export type TabId =
   | 'inventario'
   | 'clientes'
   | 'utilidades'
-  | 'reinversion';
+  | 'config';
 
 export type InvSubTab = 'prodList' | 'lotes' | 'ajustes' | 'gastos';
+export type FinanzasSubTab = 'resumen' | 'inversion';
+
+export type ThemeMode = 'dark' | 'light';
+export type StylePreset = 'nexus' | 'esmeralda' | 'ambar' | 'rubi';
+export type ConfigSubTab = 'apariencia' | 'negocio' | 'datos';
 
 export type PaymentMethod = 'Efectivo' | 'Tarjeta' | 'Transferencia' | 'Crédito';
 
@@ -45,6 +50,15 @@ export interface SecurityConfig {
   protectedActions: Record<ProtectedAction, boolean>;
   qrMenuUrl?: string;
   customLogo?: string;
+  ticketSubtitle?: string;
+  ticketFooter?: string;
+  receiptWidth?: '58mm' | '80mm';
+}
+
+export interface ComboComponent {
+  productId: string;
+  nombre: string;
+  qty: number;
 }
 
 export interface Product {
@@ -62,6 +76,8 @@ export interface Product {
   stockMinimo?: number;
   isUnlimited?: boolean | string;
   isPrepared?: boolean | string;
+  isCombo?: boolean;
+  comboItems?: ComboComponent[];
   isRecipe?: boolean;
   allowedOptionIds?: string[];
 }
@@ -80,6 +96,12 @@ export interface LoteDeduction {
   costoUnitario: number;
 }
 
+export interface ComboItemDeduction {
+  productId: string;
+  qtyPerCombo: number;
+  loteDeductions?: LoteDeduction[];
+}
+
 export interface SaleItem {
   id: string;
   nombre: string;
@@ -89,6 +111,7 @@ export interface SaleItem {
   linkedOptionId?: string;
   prepId?: string;
   loteDeductions?: LoteDeduction[];
+  comboDeductions?: ComboItemDeduction[];
 }
 
 export interface Sale {
@@ -100,12 +123,16 @@ export interface Sale {
   clienteId: string;
   mesa?: string;
   kdsStatus?: 'Pendiente' | 'Listo';
+  subtotal?: number;
+  descuento?: number;
+  nota?: string;
   total: number;
   abonoInicial: number;
   pendiente: number;
   montoRecibido?: number;
   cambio?: number;
   items: SaleItem[];
+  syncPending?: boolean;
 }
 
 export interface Entrada {

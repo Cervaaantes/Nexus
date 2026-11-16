@@ -8,25 +8,28 @@ import {
   onSnapshot,
   setDoc,
   updateDoc,
+  waitForPendingWrites,
   writeBatch,
   type Firestore,
+  type WriteBatch,
 } from 'firebase/firestore';
 import {
   AlertTriangle,
   BarChart3,
-  Boxes,
   CheckCircle2,
-  Database,
+  ChevronDown,
+  ChevronRight,
+  CloudUpload,
   History,
   Home,
   Info,
   Landmark,
   Menu,
+  Moon,
   Package,
-  QrCode,
-  Shield,
   ShoppingCart,
-  Utensils,
+  Sliders,
+  Sun,
   UtensilsCrossed,
   Users,
   Vault,
@@ -38,10 +41,14 @@ import type {
   AppToast,
   BusinessId,
   CajaMovimiento,
+  ComboComponent,
+  ComboItemDeduction,
+  ConfigSubTab,
   Customer,
   Entrada,
   Expense,
   ExpenseCategory,
+  FinanzasSubTab,
   InvSubTab,
   Merma,
   PaymentMethod,
@@ -50,16 +57,20 @@ import type {
   Sale,
   SaleItem,
   SecurityConfig,
+  StylePreset,
+  TabId,
+  ThemeMode,
 } from './types/pos';
-import type { TabId } from './types/pos';
 import {
   computePepsDeduction,
   formatCurrency,
   getBusinessLabel,
   getCostPrice,
   getDefaultSecurityConfig,
+  getEffectiveStock,
   getLocalDateKey,
   getSalePrice,
+  isItemCombo,
   isItemPrepared,
   isItemUnlimited,
   normalizeTxt,
@@ -76,7 +87,9 @@ import { CheckoutModal } from './components/CheckoutModal';
 import { PostCheckoutModal } from './components/PostCheckoutModal';
 import { PinModal } from './components/PinModal';
 import { PinSettingsModal } from './components/PinSettingsModal';
-import { ScannerModal } from './components/ScannerModal';
+import { PrintableReceipt } from './components/PrintableReceipt';
+import { ScannerModal, type ScanFeedbackResult } from './components/ScannerModal';
+import { SyncQueueModal } from './components/SyncQueueModal';
 import {
   CustomItemModal,
   CustomerModal,
@@ -90,6 +103,7 @@ import {
   ConfigModal,
   EditEntradaModal,
   ExpenseModal,
+  LogoModal,
   ManageCategoriesModal,
   ProductModal,
   QrMenuModal,
@@ -102,7 +116,7 @@ import { HistorialView } from './views/HistorialView';
 import { InventarioView } from './views/InventarioView';
 import { ClientesView } from './views/ClientesView';
 import { FinanzasView } from './views/FinanzasView';
-import { ReinversionView } from './views/ReinversionView';
+import { ConfigView } from './views/ConfigView';
 
 const DEFAULT_TABLES_BAR: Record<string, SaleItem[]> = {
   Barra: [],
@@ -164,15 +178,47 @@ export default function App() {
   const [business, setBusiness] = useState<BusinessId>('drinks');
   const [activeTab, setActiveTab] = useState<TabId>('home');
   const [invSubTab, setInvSubTab] = useState<InvSubTab>('prodList');
+  const [finanzasSubTab, setFinanzasSubTab] = useState<FinanzasSubTab>('resumen');
+  const [configSubTab, setConfigSubTab] = useState<ConfigSubTab>('apariencia');
   const [lowStockFilter, setLowStockFilter] = useState(false);
   const [customerFilterMode, setCustomerFilterMode] = useState<'todos' | 'fiados' | 'top'>('fiados');
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [invMenuOpen, setInvMenuOpen] = useState(true);
+  const [invMenuOpen, setInvMenuOpen] = useState(false);
+  const [configMenuOpen, setConfigMenuOpen] = useState(false);
+  const [printSale, setPrintSale] = useState<Sale | null>(null);
+
+  // Personalization: Theme Mode, Style Preset & Animated Halo
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
+    try {
+      return localStorage.getItem('nexus_theme_mode') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+  const [stylePreset, setStylePreset] = useState<StylePreset>(() => {
+    try {
+      const saved = localStorage.getItem('nexus_style_preset');
+      if (saved === 'esmeralda' || saved === 'ambar' || saved === 'rubi') return saved;
+    } catch {
+      // ignore
+    }
+    return 'nexus';
+  });
+  const [haloEnabled, setHaloEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('nexus_halo_enabled') !== 'false';
+    } catch {
+      return true;
+    }
+  });
 
   // Network & Sync
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
+  const [syncQueueOpen, setSyncQueueOpen] = useState(false);
+  const [syncingNow, setSyncingNow] = useState(false);
+  const prevPendingSyncCountRef = useRef(0);
 
   // Live Firestore Data
   const [products, setProducts] = useState<Product[]>([]);
@@ -197,6 +243,9 @@ export default function App() {
   const [activeTable, setActiveTable] = useState<string>('Barra');
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('General');
   const [isSubmittingSale, setIsSubmittingSale] = useState(false);
+  const [ticketMetaByContext, setTicketMetaByContext] = useState<
+    Record<string, { discountType: 'amount' | 'percent'; discountValue: string; orderNote: string }>
+  >({});
 
   // Modals State
   const [checkoutOpen, setCheckoutOpen] = useState(false);
@@ -231,6 +280,7 @@ export default function App() {
   const [cajaOpen, setCajaOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
   const [qrMenuOpen, setQrMenuOpen] = useState(false);
+  const [logoModalOpen, setLogoModalOpen] = useState(false);
   const [configModalOpen, setConfigModalOpen] = useState(false);
   const [pinSettingsOpen, setPinSettingsOpen] = useState(false);
 
@@ -321,6 +371,25 @@ export default function App() {
     [securityConfig]
   );
 
+  // Sync theme, style preset & halo preference to <html> and localStorage
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = themeMode;
+    root.dataset.style = stylePreset;
+    root.dataset.halo = haloEnabled ? 'on' : 'off';
+    try {
+      localStorage.setItem('nexus_theme_mode', themeMode);
+      localStorage.setItem('nexus_style_preset', stylePreset);
+      localStorage.setItem('nexus_halo_enabled', String(haloEnabled));
+    } catch {
+      // ignore
+    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', themeMode === 'light' ? '#f1f5f9' : '#040710');
+    }
+  }, [themeMode, stylePreset, haloEnabled]);
+
   // Persist Bar tables
   useEffect(() => {
     try {
@@ -368,9 +437,19 @@ export default function App() {
       setCustomers(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Customer, 'id'>) })));
     });
 
-    const unsubSales = onSnapshot(collection(db, getColName('ventas', business)), (snap) => {
-      setSales(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Sale, 'id'>) })));
-    });
+    const unsubSales = onSnapshot(
+      collection(db, getColName('ventas', business)),
+      { includeMetadataChanges: true },
+      (snap) => {
+        setSales(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<Sale, 'id'>),
+            syncPending: d.metadata.hasPendingWrites,
+          }))
+        );
+      }
+    );
 
     const unsubExpenses = onSnapshot(collection(db, getColName('gastos', business)), (snap) => {
       setExpenses(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Expense, 'id'>) })));
@@ -458,13 +537,60 @@ export default function App() {
     [business, activeTable]
   );
 
+  const activeTicketContextKey = business === 'drinks' ? activeTable : 'pos';
+  const activeTicketMeta = useMemo(
+    () =>
+      ticketMetaByContext[activeTicketContextKey] || {
+        discountType: 'amount' as const,
+        discountValue: '',
+        orderNote: '',
+      },
+    [ticketMetaByContext, activeTicketContextKey]
+  );
+
+  const handleChangeDiscount = useCallback(
+    (discountType: 'amount' | 'percent', discountValue: string) => {
+      setTicketMetaByContext((prev) => ({
+        ...prev,
+        [activeTicketContextKey]: {
+          ...(prev[activeTicketContextKey] || { orderNote: '' }),
+          discountType,
+          discountValue,
+        },
+      }));
+    },
+    [activeTicketContextKey]
+  );
+
+  const handleChangeOrderNote = useCallback(
+    (orderNote: string) => {
+      setTicketMetaByContext((prev) => ({
+        ...prev,
+        [activeTicketContextKey]: {
+          ...(prev[activeTicketContextKey] || { discountType: 'amount', discountValue: '' }),
+          orderNote,
+        },
+      }));
+    },
+    [activeTicketContextKey]
+  );
+
+  const closeSidebar = useCallback(() => {
+    setSidebarOpen(false);
+    setInvMenuOpen(false);
+    setConfigMenuOpen(false);
+  }, []);
+
   // Branch switch handler: ALWAYS resets to Home ('home') & closes transient panels
   const handleChangeBusiness = useCallback((nextBiz: BusinessId) => {
     setBusiness(nextBiz);
     setActiveTab('home');
     setInvSubTab('prodList');
+    setFinanzasSubTab('resumen');
     setLowStockFilter(false);
     setSidebarOpen(false);
+    setInvMenuOpen(false);
+    setConfigMenuOpen(false);
     setCheckoutOpen(false);
     setTablesOpen(false);
     setSelectedCustomerId('General');
@@ -479,6 +605,8 @@ export default function App() {
       tab: TabId,
       options?: {
         subTab?: InvSubTab;
+        finanzasSubTab?: FinanzasSubTab;
+        configSubTab?: ConfigSubTab;
         lowStockOnly?: boolean;
         customerFilter?: 'todos' | 'fiados' | 'top';
       }
@@ -487,7 +615,11 @@ export default function App() {
       const safeTab: TabId = business === 'comercial' && tab === 'kds' ? 'home' : tab;
       setActiveTab(safeTab);
       setSidebarOpen(false);
+      setInvMenuOpen(false);
+      setConfigMenuOpen(false);
       if (options?.subTab) setInvSubTab(options.subTab);
+      if (options?.finanzasSubTab) setFinanzasSubTab(options.finanzasSubTab);
+      if (options?.configSubTab) setConfigSubTab(options.configSubTab);
       if (options?.lowStockOnly !== undefined) {
         setInvSubTab('prodList');
         setLowStockFilter(options.lowStockOnly);
@@ -511,6 +643,7 @@ export default function App() {
     const lowStockCount = products.filter(
       (p) =>
         !p.isRecipe &&
+        !isItemCombo(p) &&
         !isItemUnlimited(p) &&
         Number(p.stockTotal || 0) <= Number(p.stockMinimo || 5)
     ).length;
@@ -531,7 +664,102 @@ export default function App() {
     [business, sales]
   );
 
-  const logoSrc = business === 'drinks' ? '/logo-bar.svg' : '/logo-pos.svg';
+  const pendingSyncSales = useMemo(
+    () =>
+      sales
+        .filter((s) => s.syncPending)
+        .sort((a, b) => new Date(b.fecha).getTime() - new Date(a.fecha).getTime()),
+    [sales]
+  );
+
+  useEffect(() => {
+    const prev = prevPendingSyncCountRef.current;
+    const curr = pendingSyncSales.length;
+    if (prev > 0 && curr === 0 && isOnline) {
+      notify(
+        'Sincronización completa',
+        'Todas las ventas pendientes se subieron a la nube.',
+        'success'
+      );
+    }
+    prevPendingSyncCountRef.current = curr;
+  }, [pendingSyncSales.length, isOnline, notify]);
+
+  const commitBatchOfflineSafe = useCallback(
+    async (batch: WriteBatch, queuedMessage: string): Promise<'synced' | 'queued'> => {
+      const commitPromise = batch.commit();
+      commitPromise.catch((err) => {
+        notify(
+          'Error al sincronizar',
+          err instanceof Error ? err.message : 'No se pudo subir un cambio pendiente.',
+          'error'
+        );
+      });
+
+      const onlineNow = typeof navigator === 'undefined' ? true : navigator.onLine;
+      const waitMs = onlineNow ? 1200 : 250;
+      const outcome = await Promise.race<'synced' | 'queued'>([
+        commitPromise.then(() => 'synced' as const),
+        new Promise<'queued'>((resolve) => {
+          setTimeout(() => resolve('queued'), waitMs);
+        }),
+      ]);
+
+      if (outcome === 'queued') {
+        notify('Guardado en cola local', queuedMessage, 'warning');
+      }
+      return outcome;
+    },
+    [notify]
+  );
+
+  const handleRetrySync = useCallback(async () => {
+    if (syncingNow) return;
+    setSyncingNow(true);
+    try {
+      const online = typeof navigator === 'undefined' ? true : navigator.onLine;
+      if (!online) {
+        notify(
+          'Sin internet',
+          'Las ventas permanecerán en la cola hasta recuperar la conexión.',
+          'warning'
+        );
+        return;
+      }
+
+      const reachable = await testFirestoreServerConnection(db);
+      if (!reachable) {
+        notify(
+          'Servidor inaccesible',
+          'Hay red local, pero aún no se alcanza Firebase. Se reintentará automáticamente.',
+          'warning'
+        );
+        return;
+      }
+
+      const done = await Promise.race<'ok' | 'timeout'>([
+        waitForPendingWrites(db).then(() => 'ok' as const),
+        new Promise<'timeout'>((resolve) => {
+          setTimeout(() => resolve('timeout'), 4500);
+        }),
+      ]);
+
+      if (done === 'ok') {
+        notify('Sincronizado', 'Cola de pendientes vacía y al día.', 'success');
+      } else {
+        notify(
+          'Sincronizando en segundo plano',
+          'Algunos registros siguen subiéndose a la nube.',
+          'info'
+        );
+      }
+    } finally {
+      setSyncingNow(false);
+    }
+  }, [syncingNow, db, notify]);
+
+  const logoSrc =
+    securityConfig.customLogo || (business === 'drinks' ? '/logo-bar.svg' : '/logo-pos.svg');
 
   // Cart Operations
   const pushProductToCart = useCallback(
@@ -564,12 +792,14 @@ export default function App() {
         setPrepSelectorProduct(p);
         return;
       }
-      const stock = Number(p.stockTotal || 0);
+      const stock = getEffectiveStock(p, products);
       if (!p.isRecipe && !isItemUnlimited(p) && stock <= 0) {
         askConfirm(
           {
-            title: 'Producto sin stock',
-            message: `"${p.nombre}" tiene 0 piezas en sistema. ¿Agregarlo de todos modos?`,
+            title: isItemCombo(p) ? 'Combo sin stock disponible' : 'Producto sin stock',
+            message: isItemCombo(p)
+              ? `Uno o más ingredientes de "${p.nombre}" tienen 0 existencias. ¿Agregarlo de todos modos?`
+              : `"${p.nombre}" tiene 0 piezas en sistema. ¿Agregarlo de todos modos?`,
             confirmLabel: 'Agregar',
             tone: 'amber',
           },
@@ -579,7 +809,7 @@ export default function App() {
       }
       pushProductToCart(p);
     },
-    [askConfirm, pushProductToCart]
+    [askConfirm, products, pushProductToCart]
   );
 
   const handleSelectPreparedOption = useCallback(
@@ -657,19 +887,30 @@ export default function App() {
 
   const handleClearCart = useCallback(() => {
     setCartForActiveContext(() => []);
-  }, [setCartForActiveContext]);
+    setTicketMetaByContext((prev) => {
+      const next = { ...prev };
+      delete next[activeTicketContextKey];
+      return next;
+    });
+  }, [setCartForActiveContext, activeTicketContextKey]);
 
   const handleScanBarcode = useCallback(
-    (code: string) => {
+    (code: string): ScanFeedbackResult => {
       const clean = normalizeTxt(code.trim());
-      if (!clean) return;
+      if (!clean) return { found: false, code };
       const found = products.find((p) => p.codigo && normalizeTxt(p.codigo) === clean);
       if (found) {
         handleAddProduct(found);
         notify('Escáner', `${found.nombre} agregado al ticket.`, 'success');
-      } else {
-        notify('Sin coincidencia', `Código "${code}" no encontrado.`, 'warning');
+        return {
+          found: true,
+          code,
+          productName: found.nombre,
+          price: getSalePrice(found),
+        };
       }
+      notify('Sin coincidencia', `Código "${code}" no encontrado.`, 'warning');
+      return { found: false, code };
     },
     [products, handleAddProduct, notify]
   );
@@ -690,9 +931,18 @@ export default function App() {
 
       setIsSubmittingSale(true);
       try {
-        const total = cart.reduce((acc, it) => acc + it.price * it.qty, 0);
+        const subtotal = cart.reduce((acc, it) => acc + it.price * it.qty, 0);
+        const rawDisc = parseFloat(activeTicketMeta.discountValue) || 0;
+        const discountAmount =
+          rawDisc > 0 && subtotal > 0
+            ? activeTicketMeta.discountType === 'percent'
+              ? Math.min(subtotal, Math.round(subtotal * (Math.min(100, rawDisc) / 100) * 100) / 100)
+              : Math.min(subtotal, rawDisc)
+            : 0;
+        const total = Math.max(0, Math.round((subtotal - discountAmount) * 100) / 100);
         const abono = params.method === 'Crédito' ? Math.min(total, Math.max(0, params.abonoInicial)) : total;
         const pendiente = params.method === 'Crédito' ? Math.max(0, total - abono) : 0;
+        const cleanNote = activeTicketMeta.orderNote.trim();
 
         const customerObj = customers.find((c) => c.id === selectedCustomerId);
         const customerName =
@@ -711,7 +961,47 @@ export default function App() {
           }
           const targetId = item.linkedOptionId || item.id;
           const targetProd = products.find((p) => p.id === targetId);
-          if (!targetProd || targetProd.isRecipe || isItemUnlimited(targetProd)) {
+          if (!targetProd) {
+            return { ...item };
+          }
+
+          if (isItemCombo(targetProd) && targetProd.comboItems) {
+            let comboUnitCost = 0;
+            const comboDeductions: ComboItemDeduction[] = targetProd.comboItems.map((comp) => {
+              const compProd = products.find((p) => p.id === comp.productId);
+              const compPerQty = Math.max(1, Number(comp.qty || 1));
+              const compTotalQty = compPerQty * item.qty;
+
+              if (!compProd || compProd.isRecipe || isItemUnlimited(compProd)) {
+                comboUnitCost += (compProd ? getCostPrice(compProd) : 0) * compPerQty;
+                return { productId: comp.productId, qtyPerCombo: compPerQty };
+              }
+
+              const peps = computePepsDeduction(compProd, compTotalQty, workingEntradas);
+              peps.batchUpdates.forEach((bu) => {
+                batchRemainingMap[bu.entradaId] = bu.newRemaining;
+                const targetBatch = workingEntradas.find((w) => w.id === bu.entradaId);
+                if (targetBatch) targetBatch.cantidadRestante = bu.newRemaining;
+              });
+
+              stockDecMap[compProd.id] = (stockDecMap[compProd.id] || 0) + compTotalQty;
+              comboUnitCost += peps.unitCost * compPerQty;
+
+              return {
+                productId: compProd.id,
+                qtyPerCombo: compPerQty,
+                loteDeductions: peps.loteDeductions,
+              };
+            });
+
+            return {
+              ...item,
+              cost: comboUnitCost > 0 ? comboUnitCost : item.cost,
+              comboDeductions,
+            };
+          }
+
+          if (targetProd.isRecipe || isItemUnlimited(targetProd)) {
             return { ...item };
           }
 
@@ -742,6 +1032,8 @@ export default function App() {
           cliente: customerName,
           clienteId: selectedCustomerId,
           total,
+          ...(discountAmount > 0 ? { subtotal, descuento: discountAmount } : {}),
+          ...(cleanNote ? { nota: cleanNote } : {}),
           abonoInicial: abono,
           pendiente,
           montoRecibido: params.montoRecibido,
@@ -776,7 +1068,10 @@ export default function App() {
           });
         }
 
-        await batch.commit();
+        await commitBatchOfflineSafe(
+          batch,
+          `Ticket ${folio} esperando internet para subirse.`
+        );
 
         // Clear cart / table and auto-reset customer to Cliente General
         if (business === 'drinks') {
@@ -784,6 +1079,11 @@ export default function App() {
         } else {
           setPosCart([]);
         }
+        setTicketMetaByContext((prev) => {
+          const next = { ...prev };
+          delete next[activeTicketContextKey];
+          return next;
+        });
         setSelectedCustomerId('General');
         setCheckoutOpen(false);
         setPostCheckoutSale({ id: saleRef.id, ...salePayload });
@@ -807,6 +1107,9 @@ export default function App() {
       db,
       business,
       activeTable,
+      activeTicketMeta,
+      activeTicketContextKey,
+      commitBatchOfflineSafe,
       notify,
     ]
   );
@@ -838,25 +1141,53 @@ export default function App() {
       items.forEach((it, idx) => {
         const retQty = Math.min(it.qty, Math.max(0, quantities[idx] || 0));
         let nextLoteDeductions = it.loteDeductions ? it.loteDeductions.map((ld) => ({ ...ld })) : undefined;
+        let nextComboDeductions = it.comboDeductions
+          ? it.comboDeductions.map((cd) => ({
+              ...cd,
+              loteDeductions: cd.loteDeductions ? cd.loteDeductions.map((ld) => ({ ...ld })) : undefined,
+            }))
+          : undefined;
+
         if (retQty > 0) {
           refundAmount += it.price * retQty;
           if (!it.id.startsWith('custom_')) {
-            const targetId = it.linkedOptionId || it.prepId || it.id;
-            const targetProd = products.find((p) => p.id === targetId);
-            if (targetProd && !targetProd.isRecipe && !isItemUnlimited(targetProd)) {
-              stockIncMap[targetId] = (stockIncMap[targetId] || 0) + retQty;
-            }
-            // Restore PEPS batches proportionally & trim remaining item loteDeductions
-            if (nextLoteDeductions && nextLoteDeductions.length > 0) {
-              let leftToRestore = retQty;
-              for (let i = nextLoteDeductions.length - 1; i >= 0 && leftToRestore > 0; i--) {
-                const ld = nextLoteDeductions[i];
-                const restoreTake = Math.min(leftToRestore, ld.qty);
-                loteIncMap[ld.entradaId] = (loteIncMap[ld.entradaId] || 0) + restoreTake;
-                ld.qty = Math.max(0, ld.qty - restoreTake);
-                leftToRestore -= restoreTake;
+            if (nextComboDeductions && nextComboDeductions.length > 0) {
+              nextComboDeductions.forEach((cd) => {
+                const restoreCompQty = retQty * Math.max(1, Number(cd.qtyPerCombo || 1));
+                const compProd = products.find((p) => p.id === cd.productId);
+                if (compProd && !compProd.isRecipe && !isItemUnlimited(compProd)) {
+                  stockIncMap[cd.productId] = (stockIncMap[cd.productId] || 0) + restoreCompQty;
+                }
+                if (cd.loteDeductions && cd.loteDeductions.length > 0) {
+                  let leftToRestore = restoreCompQty;
+                  for (let i = cd.loteDeductions.length - 1; i >= 0 && leftToRestore > 0; i--) {
+                    const ld = cd.loteDeductions[i];
+                    const restoreTake = Math.min(leftToRestore, ld.qty);
+                    loteIncMap[ld.entradaId] = (loteIncMap[ld.entradaId] || 0) + restoreTake;
+                    ld.qty = Math.max(0, ld.qty - restoreTake);
+                    leftToRestore -= restoreTake;
+                  }
+                  cd.loteDeductions = cd.loteDeductions.filter((ld) => ld.qty > 0);
+                }
+              });
+            } else {
+              const targetId = it.linkedOptionId || it.prepId || it.id;
+              const targetProd = products.find((p) => p.id === targetId);
+              if (targetProd && !targetProd.isRecipe && !isItemUnlimited(targetProd)) {
+                stockIncMap[targetId] = (stockIncMap[targetId] || 0) + retQty;
               }
-              nextLoteDeductions = nextLoteDeductions.filter((ld) => ld.qty > 0);
+              // Restore PEPS batches proportionally & trim remaining item loteDeductions
+              if (nextLoteDeductions && nextLoteDeductions.length > 0) {
+                let leftToRestore = retQty;
+                for (let i = nextLoteDeductions.length - 1; i >= 0 && leftToRestore > 0; i--) {
+                  const ld = nextLoteDeductions[i];
+                  const restoreTake = Math.min(leftToRestore, ld.qty);
+                  loteIncMap[ld.entradaId] = (loteIncMap[ld.entradaId] || 0) + restoreTake;
+                  ld.qty = Math.max(0, ld.qty - restoreTake);
+                  leftToRestore -= restoreTake;
+                }
+                nextLoteDeductions = nextLoteDeductions.filter((ld) => ld.qty > 0);
+              }
             }
           }
         }
@@ -867,6 +1198,9 @@ export default function App() {
             qty: remainingQty,
             ...(nextLoteDeductions && nextLoteDeductions.length > 0
               ? { loteDeductions: nextLoteDeductions }
+              : {}),
+            ...(nextComboDeductions && nextComboDeductions.length > 0
+              ? { comboDeductions: nextComboDeductions }
               : {}),
           });
         }
@@ -1022,25 +1356,32 @@ export default function App() {
       isUnlimited: boolean;
       isPrepared: boolean;
       allowedOptionIds: string[];
+      isCombo?: boolean;
+      comboItems?: ComboComponent[];
     }) => {
       const colName = getColName('productos', business);
+      const comboActive = Boolean(payload.isCombo && payload.comboItems && payload.comboItems.length > 0);
       const data: Record<string, unknown> = {
         nombre: payload.nombre,
         codigo: payload.codigo,
         categoria: payload.categoria,
         precioCosto: payload.precioCosto,
         precioVenta: payload.precioVenta,
-        stockMinimo: payload.isUnlimited || payload.isPrepared ? 5 : payload.stockMinimo,
-        isUnlimited: payload.isUnlimited || payload.isPrepared,
-        isPrepared: payload.isPrepared,
-        allowedOptionIds: payload.isPrepared ? payload.allowedOptionIds : [],
+        stockMinimo: comboActive || payload.isUnlimited || payload.isPrepared ? 5 : payload.stockMinimo,
+        isUnlimited: comboActive ? false : payload.isUnlimited || payload.isPrepared,
+        isPrepared: comboActive ? false : payload.isPrepared,
+        allowedOptionIds: !comboActive && payload.isPrepared ? payload.allowedOptionIds : [],
+        isCombo: comboActive,
+        comboItems: comboActive ? payload.comboItems : [],
       };
       if (!payload.id) {
-        data.stockTotal = payload.isUnlimited || payload.isPrepared ? 999999 : 0;
+        data.stockTotal = !comboActive && (payload.isUnlimited || payload.isPrepared) ? 999999 : 0;
         await addDoc(collection(db, colName), data);
         notify('Producto creado', payload.nombre, 'success');
       } else {
-        if (payload.isUnlimited || payload.isPrepared) {
+        if (comboActive) {
+          data.stockTotal = 0;
+        } else if (payload.isUnlimited || payload.isPrepared) {
           data.stockTotal = 999999;
         }
         await updateDoc(doc(db, colName, payload.id), data);
@@ -1526,7 +1867,10 @@ export default function App() {
           fecha: new Date().toISOString(),
         });
 
-        await batch.commit();
+        await commitBatchOfflineSafe(
+          batch,
+          `Abono de ${abonoCustomerObj.nombre} esperando conexión.`
+        );
         setAbonoCustomerId(null);
         setAbonoAmount('');
         notify('Abono aplicado', `${abonoCustomerObj.nombre} · ${formatCurrency(effective)}`, 'success');
@@ -1534,7 +1878,7 @@ export default function App() {
         setAbonoBusy(false);
       }
     },
-    [abonoCustomerObj, abonoBusy, abonoAmount, sales, db, business, notify]
+    [abonoCustomerObj, abonoBusy, abonoAmount, sales, db, business, commitBatchOfflineSafe, notify]
   );
 
   // Caja Chica Movement
@@ -1578,6 +1922,82 @@ export default function App() {
     [business, securityConfig, handleSaveSecurityConfig]
   );
 
+  const handleSaveCustomLogo = useCallback(
+    async (logoDataOrUrl: string) => {
+      await handleSaveSecurityConfig({ ...securityConfig, customLogo: logoDataOrUrl });
+      notify('Logo actualizado', 'Se aplicó el nuevo logo del negocio.', 'success');
+    },
+    [securityConfig, handleSaveSecurityConfig, notify]
+  );
+
+  const handleResetCustomLogo = useCallback(async () => {
+    await handleSaveSecurityConfig({ ...securityConfig, customLogo: '' });
+    notify('Logo restablecido', 'Se restauró el logo predeterminado.', 'info');
+  }, [securityConfig, handleSaveSecurityConfig, notify]);
+
+  const handleSaveTicketSettings = useCallback(
+    async (params: {
+      ticketSubtitle: string;
+      ticketFooter: string;
+      receiptWidth: '58mm' | '80mm';
+    }) => {
+      await handleSaveSecurityConfig({
+        ...securityConfig,
+        ticketSubtitle: params.ticketSubtitle,
+        ticketFooter: params.ticketFooter,
+        receiptWidth: params.receiptWidth,
+      });
+      notify('Ticket actualizado', `Formato ${params.receiptWidth} guardado.`, 'success');
+    },
+    [securityConfig, handleSaveSecurityConfig, notify]
+  );
+
+  const handleDeleteTable = useCallback(
+    (tableName: string) => {
+      if (['Barra', 'Mesa 1', 'Mesa 2', 'Mesa 3'].includes(tableName)) return;
+      if ((tablesState[tableName] || []).length > 0) return;
+      setTablesState((prev) => {
+        const next = { ...prev };
+        delete next[tableName];
+        return next;
+      });
+      if (activeTable === tableName) {
+        setActiveTable('Barra');
+      }
+      notify('Mesa eliminada', `${tableName} fue retirada.`, 'info');
+    },
+    [tablesState, activeTable, notify]
+  );
+
+  const handleExportBackupJson = useCallback(() => {
+    const payload = {
+      business,
+      exportedAt: new Date().toISOString(),
+      categories,
+      products,
+      customers,
+      sales,
+      entradas,
+      mermas,
+      expenses,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `Nexus_Respaldo_${business}_${getLocalDateKey(new Date())}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+    notify('Respaldo descargado', 'Archivo JSON generado correctamente.', 'success');
+  }, [business, categories, products, customers, sales, entradas, mermas, expenses, notify]);
+
+  const handlePrintSale = useCallback((saleToPrint: Sale) => {
+    setPrintSale(saleToPrint);
+    setTimeout(() => {
+      window.print();
+    }, 80);
+  }, []);
+
   // Active detail sale
   const activeDetailSale = useMemo(
     () => sales.find((s) => s.id === detailSaleId) || null,
@@ -1589,9 +2009,269 @@ export default function App() {
     [products, productModalState.productId]
   );
 
-  const cartTotal = useMemo(
+  const cartSubtotal = useMemo(
     () => cart.reduce((acc, it) => acc + it.price * it.qty, 0),
     [cart]
+  );
+
+  const cartDiscountAmount = useMemo(() => {
+    const raw = parseFloat(activeTicketMeta.discountValue) || 0;
+    if (raw <= 0 || cartSubtotal <= 0) return 0;
+    if (activeTicketMeta.discountType === 'percent') {
+      return Math.min(
+        cartSubtotal,
+        Math.round(cartSubtotal * (Math.min(100, raw) / 100) * 100) / 100
+      );
+    }
+    return Math.min(cartSubtotal, raw);
+  }, [activeTicketMeta.discountType, activeTicketMeta.discountValue, cartSubtotal]);
+
+  const cartFinalTotal = Math.max(0, Math.round((cartSubtotal - cartDiscountAmount) * 100) / 100);
+
+  const renderNavSections = () => (
+    <>
+      <nav className="flex-1 space-y-1 overflow-y-auto p-3 text-sm">
+        <button
+          type="button"
+          onClick={() => handleNavigate('home')}
+          className={`flex min-h-[40px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold transition-colors ${
+            activeTab === 'home'
+              ? 'bg-indigo-600 text-white'
+              : 'text-slate-300 hover:bg-slate-800'
+          }`}
+        >
+          <Home className={`h-4 w-4 ${activeTab === 'home' ? 'text-white' : 'text-indigo-400'}`} />
+          <span>Inicio</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleNavigate('venta')}
+          className={`flex min-h-[40px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold transition-colors ${
+            activeTab === 'venta'
+              ? 'bg-indigo-600 text-white'
+              : 'text-slate-300 hover:bg-slate-800'
+          }`}
+        >
+          <ShoppingCart
+            className={`h-4 w-4 ${activeTab === 'venta' ? 'text-white' : 'text-emerald-400'}`}
+          />
+          <span>Venta</span>
+        </button>
+
+        {business === 'drinks' && (
+          <button
+            type="button"
+            onClick={() => handleNavigate('kds')}
+            className={`flex min-h-[40px] w-full items-center justify-between rounded-xl px-3.5 font-semibold transition-colors ${
+              activeTab === 'kds'
+                ? 'bg-indigo-600 text-white'
+                : 'text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            <span className="flex items-center gap-3">
+              <UtensilsCrossed
+                className={`h-4 w-4 ${activeTab === 'kds' ? 'text-white' : 'text-emerald-400'}`}
+              />
+              <span>Mesas</span>
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="max-w-[70px] truncate rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
+                {activeTable}
+              </span>
+              {kdsPendingCount > 0 && (
+                <span className="rounded-full bg-rose-600 px-2 py-0.5 font-mono text-[10px] font-bold text-white">
+                  {kdsPendingCount}
+                </span>
+              )}
+            </span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => handleNavigate('historial')}
+          className={`flex min-h-[40px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold transition-colors ${
+            activeTab === 'historial'
+              ? 'bg-indigo-600 text-white'
+              : 'text-slate-300 hover:bg-slate-800'
+          }`}
+        >
+          <History
+            className={`h-4 w-4 ${activeTab === 'historial' ? 'text-white' : 'text-indigo-400'}`}
+          />
+          <span>Historial</span>
+        </button>
+
+        {/* Inventarios (collapsed by default until tapped) */}
+        <div>
+          <button
+            type="button"
+            onClick={() => setInvMenuOpen((v) => !v)}
+            className={`flex min-h-[40px] w-full items-center justify-between rounded-xl px-3.5 font-semibold transition-colors ${
+              activeTab === 'inventario'
+                ? 'bg-indigo-600/15 text-indigo-300'
+                : 'text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            <span className="flex items-center gap-3">
+              <Package className="h-4 w-4 text-indigo-400" />
+              <span>Inventarios</span>
+            </span>
+            {invMenuOpen ? (
+              <ChevronDown className="h-4 w-4 text-slate-400" />
+            ) : (
+              <ChevronRight className="h-4 w-4 text-slate-400" />
+            )}
+          </button>
+          {invMenuOpen && (
+            <div className="ml-6 mt-1 space-y-1 border-l border-slate-800 pl-3 text-xs">
+              {(
+                [
+                  { sub: 'prodList', label: 'Productos' },
+                  { sub: 'lotes', label: 'Entradas PEPS' },
+                  { sub: 'ajustes', label: 'Mermas' },
+                  { sub: 'gastos', label: 'Gastos' },
+                ] as Array<{ sub: InvSubTab; label: string }>
+              ).map((item) => (
+                <button
+                  key={item.sub}
+                  type="button"
+                  onClick={() => handleNavigate('inventario', { subTab: item.sub })}
+                  className={`block min-h-[34px] w-full rounded-lg px-2.5 text-left font-medium transition-colors ${
+                    activeTab === 'inventario' && invSubTab === item.sub
+                      ? 'bg-indigo-600/25 font-bold text-indigo-300'
+                      : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => handleNavigate('clientes', { customerFilter: 'fiados' })}
+          className={`flex min-h-[40px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold transition-colors ${
+            activeTab === 'clientes'
+              ? 'bg-indigo-600 text-white'
+              : 'text-slate-300 hover:bg-slate-800'
+          }`}
+        >
+          <Users
+            className={`h-4 w-4 ${activeTab === 'clientes' ? 'text-white' : 'text-amber-400'}`}
+          />
+          <span>Clientes</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleNavigate('utilidades')}
+          className={`flex min-h-[40px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold transition-colors ${
+            activeTab === 'utilidades'
+              ? 'bg-indigo-600 text-white'
+              : 'text-slate-300 hover:bg-slate-800'
+          }`}
+        >
+          <BarChart3
+            className={`h-4 w-4 ${activeTab === 'utilidades' ? 'text-white' : 'text-rose-400'}`}
+          />
+          <span>Finanzas</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            closeSidebar();
+            setCajaOpen(true);
+          }}
+          className="flex min-h-[40px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold text-slate-300 hover:bg-slate-800"
+        >
+          <Vault className="h-4 w-4 text-amber-400" />
+          <span>Caja Chica</span>
+        </button>
+
+        {/* Configuración (collapsed by default; expands to Estilo, Negocio, JSON) */}
+        <div className="my-2 border-t border-slate-800 pt-2">
+          <button
+            type="button"
+            onClick={() => setConfigMenuOpen((v) => !v)}
+            className={`flex min-h-[40px] w-full items-center justify-between rounded-xl px-3.5 font-semibold transition-colors ${
+              activeTab === 'config'
+                ? 'bg-indigo-600/15 text-indigo-300'
+                : 'text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            <span className="flex items-center gap-3">
+              <Sliders className="h-4 w-4 text-indigo-400" />
+              <span>Configuración</span>
+            </span>
+            {configMenuOpen ? (
+              <ChevronDown className="h-4 w-4 text-slate-400" />
+            ) : (
+              <ChevronRight className="h-4 w-4 text-slate-400" />
+            )}
+          </button>
+          {configMenuOpen && (
+            <div className="ml-6 mt-1 space-y-1 border-l border-slate-800 pl-3 text-xs">
+              <button
+                type="button"
+                onClick={() => handleNavigate('config', { configSubTab: 'apariencia' })}
+                className={`block min-h-[34px] w-full rounded-lg px-2.5 text-left font-medium transition-colors ${
+                  activeTab === 'config' && configSubTab === 'apariencia'
+                    ? 'bg-indigo-600/25 font-bold text-indigo-300'
+                    : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                Estilo y Tema
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNavigate('config', { configSubTab: 'negocio' })}
+                className={`block min-h-[34px] w-full rounded-lg px-2.5 text-left font-medium transition-colors ${
+                  activeTab === 'config' && configSubTab === 'negocio'
+                    ? 'bg-indigo-600/25 font-bold text-indigo-300'
+                    : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                Tickets, Logo, QR y NIP
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNavigate('config', { configSubTab: 'datos' })}
+                className={`block min-h-[34px] w-full rounded-lg px-2.5 text-left font-medium transition-colors ${
+                  activeTab === 'config' && configSubTab === 'datos'
+                    ? 'bg-indigo-600/25 font-bold text-indigo-300'
+                    : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                JSON y Respaldo
+              </button>
+            </div>
+          )}
+        </div>
+      </nav>
+
+      <div className="space-y-2 border-t border-slate-800 p-3">
+        <button
+          type="button"
+          onClick={() => setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+          className="flex min-h-[38px] w-full items-center justify-between rounded-xl border border-slate-800 bg-slate-950/70 px-3.5 text-xs font-bold text-slate-200 transition-colors hover:bg-slate-800"
+        >
+          <span className="flex items-center gap-2">
+            {themeMode === 'dark' ? (
+              <Sun className="h-4 w-4 text-amber-400" />
+            ) : (
+              <Moon className="h-4 w-4 text-indigo-400" />
+            )}
+            <span>{themeMode === 'dark' ? 'Tema Claro' : 'Tema Oscuro'}</span>
+          </span>
+        </button>
+        <PWAInstallButton variant="full" />
+      </div>
+    </>
   );
 
   return (
@@ -1603,7 +2283,7 @@ export default function App() {
             type="button"
             onClick={() => setSidebarOpen(true)}
             aria-label="Abrir menú"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/[0.06] bg-slate-800/80 text-slate-200 transition-colors hover:bg-slate-700 sm:h-10 sm:w-10"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/[0.06] bg-slate-800/80 text-slate-200 transition-colors hover:bg-slate-700 lg:hidden sm:h-10 sm:w-10"
           >
             <Menu className="h-4 w-4 sm:h-5 sm:w-5" />
           </button>
@@ -1618,50 +2298,74 @@ export default function App() {
             <option value="comercial">Nexus POS</option>
           </select>
 
-          <span
-            title={isOnline ? 'En línea' : 'Sin conexión'}
-            className={`hidden items-center gap-1 text-xs font-semibold sm:inline-flex ${
-              isOnline ? 'text-emerald-400' : 'text-amber-400'
+          <button
+            type="button"
+            onClick={() => setSyncQueueOpen(true)}
+            aria-label={
+              pendingSyncSales.length > 0
+                ? `Cola de pendientes: ${pendingSyncSales.length}`
+                : isOnline
+                  ? 'Sincronización en línea'
+                  : 'Modo sin conexión'
+            }
+            title={
+              pendingSyncSales.length > 0
+                ? `${pendingSyncSales.length} venta(s) en cola de sincronización`
+                : isOnline
+                  ? 'En línea · Ver estado de sincronización'
+                  : 'Sin internet · Ver cola de pendientes'
+            }
+            className={`relative flex h-9 items-center justify-center gap-1.5 rounded-xl border px-2 text-xs font-bold transition-colors whitespace-nowrap sm:h-10 sm:px-2.5 ${
+              pendingSyncSales.length > 0
+                ? 'border-amber-400/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
+                : isOnline
+                  ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20'
+                  : 'border-amber-500/35 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20'
             }`}
           >
-            {isOnline ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
-          </span>
+            {pendingSyncSales.length > 0 ? (
+              <>
+                <CloudUpload className="h-3.5 w-3.5 shrink-0 animate-pulse" />
+                <span className="hidden sm:inline">Cola</span>
+                <span className="rounded-full bg-amber-500 px-1.5 py-0.2 font-mono text-[10px] font-extrabold text-slate-950">
+                  {pendingSyncSales.length}
+                </span>
+              </>
+            ) : (
+              <>
+                {isOnline ? (
+                  <Wifi className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <WifiOff className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span className="hidden lg:inline">{isOnline ? 'En línea' : 'Local'}</span>
+              </>
+            )}
+          </button>
         </div>
 
         <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-          {/* STRICTLY ONLY IN NEXUS BAR ('drinks') */}
+          {/* STRICTLY ONLY IN NEXUS BAR ('drinks') — unified Mesas y Comandas */}
           {business === 'drinks' && (
-            <>
-              <button
-                type="button"
-                onClick={() => setTablesOpen(true)}
-                aria-label={`Mesa activa: ${activeTable}`}
-                title={`Mesa: ${activeTable}`}
-                className="flex h-9 w-9 items-center justify-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/15 text-xs font-bold text-amber-300 hover:bg-amber-500/25 whitespace-nowrap sm:h-10 sm:w-auto sm:px-2.5"
-              >
-                <Utensils className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
-                <span className="hidden max-w-[68px] truncate sm:inline">{activeTable}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleNavigate('kds')}
-                aria-label="Comandas KDS"
-                title="Comandas KDS"
-                className={`relative flex h-9 w-9 items-center justify-center gap-1.5 rounded-xl border text-xs font-bold transition-colors whitespace-nowrap sm:h-10 sm:w-auto sm:px-2.5 ${
-                  activeTab === 'kds'
-                    ? 'border-emerald-400 bg-emerald-600 text-white'
-                    : 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
-                }`}
-              >
-                <UtensilsCrossed className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
-                <span className="hidden sm:inline">KDS</span>
-                {kdsPendingCount > 0 && (
-                  <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-bold text-white sm:static sm:h-5 sm:min-w-[20px] sm:text-[10px]">
-                    {kdsPendingCount}
-                  </span>
-                )}
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={() => handleNavigate('kds')}
+              aria-label={`Mesas y Comandas (${activeTable})`}
+              title={`Mesas y Comandas · ${activeTable}`}
+              className={`relative flex h-9 w-9 items-center justify-center gap-1.5 rounded-xl border text-xs font-bold transition-colors whitespace-nowrap sm:h-10 sm:w-auto sm:px-2.5 ${
+                activeTab === 'kds'
+                  ? 'border-emerald-400 bg-emerald-600 text-white'
+                  : 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+              }`}
+            >
+              <UtensilsCrossed className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+              <span className="hidden max-w-[92px] truncate sm:inline">{activeTable}</span>
+              {kdsPendingCount > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-bold text-white sm:static sm:h-5 sm:min-w-[20px] sm:text-[10px]">
+                  {kdsPendingCount}
+                </span>
+              )}
+            </button>
           )}
 
           <button
@@ -1669,7 +2373,7 @@ export default function App() {
             onClick={() => handleNavigate('home')}
             aria-label="Inicio"
             title="Inicio"
-            className={`flex h-9 w-9 items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition-all sm:h-10 sm:w-auto sm:px-2.5 ${
+            className={`flex h-9 w-9 items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition-all lg:hidden sm:h-10 sm:w-auto sm:px-2.5 ${
               activeTab === 'home'
                 ? 'btn-premium-indigo text-white'
                 : 'border border-white/[0.06] bg-slate-800/70 text-slate-300 hover:bg-slate-700/80'
@@ -1707,11 +2411,11 @@ export default function App() {
         </div>
       </header>
 
-      {/* SIDEBAR DRAWER */}
+      {/* MOBILE SIDEBAR DRAWER */}
       {sidebarOpen && (
         <div
-          onClick={() => setSidebarOpen(false)}
-          className="fixed inset-0 z-50 flex bg-black/75 backdrop-blur-sm"
+          onClick={closeSidebar}
+          className="fixed inset-0 z-50 flex bg-black/75 backdrop-blur-sm lg:hidden"
         >
           <aside
             onClick={(e) => e.stopPropagation()}
@@ -1728,355 +2432,192 @@ export default function App() {
               </div>
               <button
                 type="button"
-                onClick={() => setSidebarOpen(false)}
+                onClick={closeSidebar}
                 className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-
-            <nav className="flex-1 space-y-1 overflow-y-auto p-3 text-sm">
-              <button
-                type="button"
-                onClick={() => handleNavigate('home')}
-                className={`flex min-h-[42px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold transition-colors ${
-                  activeTab === 'home'
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-slate-300 hover:bg-slate-800'
-                }`}
-              >
-                <Home className="h-4 w-4 text-indigo-400" />
-                <span>Inicio</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleNavigate('venta')}
-                className={`flex min-h-[42px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold transition-colors ${
-                  activeTab === 'venta'
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-slate-300 hover:bg-slate-800'
-                }`}
-              >
-                <ShoppingCart className="h-4 w-4 text-emerald-400" />
-                <span>Venta</span>
-              </button>
-
-              {business === 'drinks' && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => handleNavigate('kds')}
-                    className={`flex min-h-[42px] w-full items-center justify-between rounded-xl px-3.5 font-semibold transition-colors ${
-                      activeTab === 'kds'
-                        ? 'bg-indigo-600 text-white'
-                        : 'text-slate-300 hover:bg-slate-800'
-                    }`}
-                  >
-                    <span className="flex items-center gap-3">
-                      <UtensilsCrossed className="h-4 w-4 text-emerald-400" />
-                      <span>Comandas</span>
-                    </span>
-                    {kdsPendingCount > 0 && (
-                      <span className="rounded-full bg-rose-600 px-2 py-0.5 font-mono text-[10px] font-bold text-white">
-                        {kdsPendingCount}
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSidebarOpen(false);
-                      setTablesOpen(true);
-                    }}
-                    className="flex min-h-[42px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold text-amber-300 hover:bg-slate-800"
-                  >
-                    <Utensils className="h-4 w-4" />
-                    <span>Mesas ({activeTable})</span>
-                  </button>
-                </>
-              )}
-
-              <button
-                type="button"
-                onClick={() => handleNavigate('historial')}
-                className={`flex min-h-[42px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold transition-colors ${
-                  activeTab === 'historial'
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-slate-300 hover:bg-slate-800'
-                }`}
-              >
-                <History className="h-4 w-4 text-indigo-400" />
-                <span>Historial</span>
-              </button>
-
-              <div className="pt-1">
-                <button
-                  type="button"
-                  onClick={() => setInvMenuOpen((v) => !v)}
-                  className="flex min-h-[42px] w-full items-center justify-between rounded-xl px-3.5 font-semibold text-slate-300 hover:bg-slate-800"
-                >
-                  <span className="flex items-center gap-3">
-                    <Package className="h-4 w-4 text-indigo-400" />
-                    <span>Inventarios</span>
-                  </span>
-                  <span className="text-xs text-slate-500">{invMenuOpen ? '−' : '+'}</span>
-                </button>
-                {invMenuOpen && (
-                  <div className="ml-6 mt-1 space-y-1 border-l border-slate-800 pl-3 text-xs">
-                    {(
-                      [
-                        { sub: 'prodList', label: 'Productos' },
-                        { sub: 'lotes', label: 'Entradas PEPS' },
-                        { sub: 'ajustes', label: 'Mermas' },
-                        { sub: 'gastos', label: 'Gastos' },
-                      ] as Array<{ sub: InvSubTab; label: string }>
-                    ).map((item) => (
-                      <button
-                        key={item.sub}
-                        type="button"
-                        onClick={() => handleNavigate('inventario', { subTab: item.sub })}
-                        className={`block min-h-[36px] w-full rounded-lg px-2.5 text-left font-medium transition-colors ${
-                          activeTab === 'inventario' && invSubTab === item.sub
-                            ? 'bg-indigo-600/25 font-bold text-indigo-300'
-                            : 'text-slate-400 hover:bg-slate-800 hover:text-white'
-                        }`}
-                      >
-                        {item.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => handleNavigate('clientes', { customerFilter: 'fiados' })}
-                className={`flex min-h-[42px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold transition-colors ${
-                  activeTab === 'clientes'
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-slate-300 hover:bg-slate-800'
-                }`}
-              >
-                <Users className="h-4 w-4 text-amber-400" />
-                <span>Clientes</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleNavigate('utilidades')}
-                className={`flex min-h-[42px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold transition-colors ${
-                  activeTab === 'utilidades'
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-slate-300 hover:bg-slate-800'
-                }`}
-              >
-                <BarChart3 className="h-4 w-4 text-rose-400" />
-                <span>Finanzas</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleNavigate('reinversion')}
-                className={`flex min-h-[42px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold transition-colors ${
-                  activeTab === 'reinversion'
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-slate-300 hover:bg-slate-800'
-                }`}
-              >
-                <Boxes className="h-4 w-4 text-emerald-400" />
-                <span>Inversión</span>
-              </button>
-
-              <div className="my-2 border-t border-slate-800 pt-2 space-y-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSidebarOpen(false);
-                    setCajaOpen(true);
-                  }}
-                  className="flex min-h-[42px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold text-slate-300 hover:bg-slate-800"
-                >
-                  <Vault className="h-4 w-4 text-amber-400" />
-                  <span>Caja Chica</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSidebarOpen(false);
-                    setQrMenuOpen(true);
-                  }}
-                  className="flex min-h-[42px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold text-slate-300 hover:bg-slate-800"
-                >
-                  <QrCode className="h-4 w-4 text-indigo-400" />
-                  <span>Menú QR</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSidebarOpen(false);
-                    setPinSettingsOpen(true);
-                  }}
-                  className="flex min-h-[42px] w-full items-center justify-between rounded-xl px-3.5 font-semibold text-slate-300 hover:bg-slate-800"
-                >
-                  <span className="flex items-center gap-3">
-                    <Shield className="h-4 w-4 text-emerald-400" />
-                    <span>Seguridad NIP</span>
-                  </span>
-                  <span
-                    className={`text-[10px] font-bold ${
-                      securityConfig.pinEnabled ? 'text-emerald-400' : 'text-slate-500'
-                    }`}
-                  >
-                    {securityConfig.pinEnabled ? 'ON' : 'OFF'}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSidebarOpen(false);
-                    requirePin('dbConfig', () => setConfigModalOpen(true));
-                  }}
-                  className="flex min-h-[42px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold text-slate-400 hover:bg-slate-800 hover:text-white"
-                >
-                  <Database className="h-4 w-4" />
-                  <span>Config DB</span>
-                </button>
-              </div>
-            </nav>
-
-            <div className="border-t border-slate-800 p-3">
-              <PWAInstallButton variant="full" />
-            </div>
+            {renderNavSections()}
           </aside>
         </div>
       )}
 
-      {/* MAIN VIEW AREA */}
-      <main className="flex min-h-0 flex-1 overflow-hidden">
-        {activeTab === 'home' && (
-          <HomeView
-            business={business}
-            isOnline={isOnline}
-            logoSrc={logoSrc}
-            salesToday={homeMetrics.salesToday}
-            lowStockCount={homeMetrics.lowStockCount}
-            totalReceivable={homeMetrics.totalReceivable}
-            onNavigate={(tab, opts) => handleNavigate(tab, opts)}
-          />
-        )}
+      {/* WORKSPACE BODY (Persistent Desktop Rail + Main View) */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <aside className="hidden w-60 shrink-0 flex-col border-r border-white/[0.06] bg-slate-900/75 backdrop-blur-xl lg:flex">
+          {renderNavSections()}
+        </aside>
 
-        {activeTab === 'venta' && (
-          <VentaView
-            business={business}
-            products={products}
-            customers={customers}
-            sales={sales}
-            categories={categories}
-            cart={cart}
-            selectedCustomerId={selectedCustomerId}
-            activeTable={activeTable}
-            isSubmitting={isSubmittingSale}
-            onSelectCustomer={(id) => setSelectedCustomerId(id)}
-            onCreateCustomer={(prefillName) =>
-              setCustomerModalState({ open: true, customer: null, prefillName })
-            }
-            onAddProduct={handleAddProduct}
-            onUpdateQty={handleUpdateQty}
-            onClearCart={handleClearCart}
-            onOpenCustomItem={() => setCustomItemOpen(true)}
-            onOpenScanner={() => setScannerOpen(true)}
-            onOpenTables={() => setTablesOpen(true)}
-            onOpenCheckout={(method) => {
-              setCheckoutInitialMethod(method || 'Efectivo');
-              setCheckoutOpen(true);
-            }}
-          />
-        )}
+        {/* MAIN VIEW AREA */}
+        <main className="flex min-w-0 flex-1 overflow-hidden">
+          {activeTab === 'home' && (
+            <HomeView
+              business={business}
+              isOnline={isOnline}
+              pendingSyncCount={pendingSyncSales.length}
+              logoSrc={logoSrc}
+              salesToday={homeMetrics.salesToday}
+              lowStockCount={homeMetrics.lowStockCount}
+              totalReceivable={homeMetrics.totalReceivable}
+              onOpenSyncQueue={() => setSyncQueueOpen(true)}
+              onNavigate={(tab, opts) => handleNavigate(tab, opts)}
+            />
+          )}
 
-        {activeTab === 'kds' && business === 'drinks' && (
-          <KdsView sales={sales} onDispatch={handleDispatchKds} />
-        )}
+          {activeTab === 'venta' && (
+            <VentaView
+              business={business}
+              products={products}
+              customers={customers}
+              sales={sales}
+              categories={categories}
+              cart={cart}
+              selectedCustomerId={selectedCustomerId}
+              activeTable={activeTable}
+              isSubmitting={isSubmittingSale}
+              discountType={activeTicketMeta.discountType}
+              discountValue={activeTicketMeta.discountValue}
+              orderNote={activeTicketMeta.orderNote}
+              onChangeDiscount={handleChangeDiscount}
+              onChangeOrderNote={handleChangeOrderNote}
+              onSelectCustomer={(id) => setSelectedCustomerId(id)}
+              onCreateCustomer={(prefillName) =>
+                setCustomerModalState({ open: true, customer: null, prefillName })
+              }
+              onAddProduct={handleAddProduct}
+              onUpdateQty={handleUpdateQty}
+              onClearCart={handleClearCart}
+              onOpenCustomItem={() => setCustomItemOpen(true)}
+              onOpenScanner={() => setScannerOpen(true)}
+              onOpenTables={() => setTablesOpen(true)}
+              onOpenCheckout={(method) => {
+                setCheckoutInitialMethod(method || 'Efectivo');
+                setCheckoutOpen(true);
+              }}
+              onVoiceError={(msg) => notify('Búsqueda por voz', msg, 'warning')}
+            />
+          )}
 
-        {activeTab === 'historial' && (
-          <HistorialView
-            business={business}
-            sales={sales}
-            onOpenSaleDetail={(id) => setDetailSaleId(id)}
-          />
-        )}
+          {activeTab === 'kds' && business === 'drinks' && (
+            <KdsView
+              sales={sales}
+              tablesState={tablesState}
+              activeTable={activeTable}
+              onSelectTable={(t) => setActiveTable(t)}
+              onCreateTable={(name) => {
+                setTablesState((prev) => ({
+                  ...prev,
+                  [name]: prev[name] || [],
+                }));
+                setActiveTable(name);
+              }}
+              onDeleteTable={handleDeleteTable}
+              onGoToVenta={() => handleNavigate('venta')}
+              onDispatch={handleDispatchKds}
+            />
+          )}
 
-        {activeTab === 'inventario' && (
-          <InventarioView
-            business={business}
-            activeSubTab={invSubTab}
-            onChangeSubTab={setInvSubTab}
-            lowStockFilter={lowStockFilter}
-            onToggleLowStockFilter={setLowStockFilter}
-            products={products}
-            categories={categories}
-            entradas={entradas}
-            mermas={mermas}
-            expenses={expenses}
-            onOpenManageCategories={() => setManageCatsOpen(true)}
-            onOpenProductModal={(pid) => setProductModalState({ open: true, productId: pid })}
-            onSaveLoteExisting={handleSaveLoteExisting}
-            onSaveLoteNewProduct={handleSaveLoteNewProduct}
-            onOpenEditEntrada={(ent) =>
-              requirePin('editEntries', () => setEditEntradaTarget(ent))
-            }
-            onSaveMerma={handleSaveMerma}
-            onOpenExpenseModal={(exp) =>
-              setExpenseModalState({ open: true, expense: exp || null })
-            }
-            onDeleteExpense={handleDeleteExpense}
-          />
-        )}
+          {activeTab === 'historial' && (
+            <HistorialView
+              business={business}
+              sales={sales}
+              onOpenSaleDetail={(id) => setDetailSaleId(id)}
+              onPrintSale={handlePrintSale}
+            />
+          )}
 
-        {activeTab === 'clientes' && (
-          <ClientesView
-            customers={customers}
-            sales={sales}
-            filterMode={customerFilterMode}
-            onChangeFilterMode={setCustomerFilterMode}
-            onOpenCustomerModal={(cust) =>
-              setCustomerModalState({ open: true, customer: cust || null })
-            }
-            onOpenConsolidated={(cid) => setConsolidatedCustomerId(cid)}
-            onPayDebt={handleOpenAbono}
-          />
-        )}
+          {activeTab === 'inventario' && (
+            <InventarioView
+              business={business}
+              activeSubTab={invSubTab}
+              onChangeSubTab={setInvSubTab}
+              lowStockFilter={lowStockFilter}
+              onToggleLowStockFilter={setLowStockFilter}
+              products={products}
+              categories={categories}
+              entradas={entradas}
+              mermas={mermas}
+              expenses={expenses}
+              onOpenManageCategories={() => setManageCatsOpen(true)}
+              onOpenProductModal={(pid) => setProductModalState({ open: true, productId: pid })}
+              onSaveLoteExisting={handleSaveLoteExisting}
+              onSaveLoteNewProduct={handleSaveLoteNewProduct}
+              onOpenEditEntrada={(ent) =>
+                requirePin('editEntries', () => setEditEntradaTarget(ent))
+              }
+              onSaveMerma={handleSaveMerma}
+              onOpenExpenseModal={(exp) =>
+                setExpenseModalState({ open: true, expense: exp || null })
+              }
+              onDeleteExpense={handleDeleteExpense}
+            />
+          )}
 
-        {activeTab === 'utilidades' && (
-          <FinanzasView
-            business={business}
-            products={products}
-            sales={sales}
-            expenses={expenses}
-            mermas={mermas}
-          />
-        )}
+          {activeTab === 'clientes' && (
+            <ClientesView
+              customers={customers}
+              sales={sales}
+              filterMode={customerFilterMode}
+              onChangeFilterMode={setCustomerFilterMode}
+              onOpenCustomerModal={(cust) =>
+                setCustomerModalState({ open: true, customer: cust || null })
+              }
+              onOpenConsolidated={(cid) => setConsolidatedCustomerId(cid)}
+              onPayDebt={handleOpenAbono}
+            />
+          )}
 
-        {activeTab === 'reinversion' && (
-          <ReinversionView
-            products={products}
-            entradas={entradas}
-            sales={sales}
-            mermas={mermas}
-            categories={categories}
-            onAdjustBatch={handleQuickAdjustBatch}
-          />
-        )}
-      </main>
+          {activeTab === 'utilidades' && (
+            <FinanzasView
+              business={business}
+              themeMode={themeMode}
+              activeSubTab={finanzasSubTab}
+              onChangeSubTab={setFinanzasSubTab}
+              products={products}
+              entradas={entradas}
+              sales={sales}
+              expenses={expenses}
+              mermas={mermas}
+              categories={categories}
+              onAdjustBatch={handleQuickAdjustBatch}
+            />
+          )}
+
+          {activeTab === 'config' && (
+            <ConfigView
+              business={business}
+              activeSubTab={configSubTab}
+              onChangeSubTab={setConfigSubTab}
+              themeMode={themeMode}
+              onChangeThemeMode={setThemeMode}
+              stylePreset={stylePreset}
+              onChangeStylePreset={setStylePreset}
+              haloEnabled={haloEnabled}
+              onToggleHalo={setHaloEnabled}
+              logoSrc={logoSrc}
+              hasCustomLogo={Boolean(securityConfig.customLogo)}
+              securityConfig={securityConfig}
+              firebaseProjectId={getStoredFirebaseConfig().projectId || ''}
+              onOpenLogoModal={() => setLogoModalOpen(true)}
+              onOpenQrMenu={() => setQrMenuOpen(true)}
+              onOpenPinSettings={() => setPinSettingsOpen(true)}
+              onOpenDbConfig={() => requirePin('dbConfig', () => setConfigModalOpen(true))}
+              onExportBackupJson={handleExportBackupJson}
+              onSaveTicketSettings={handleSaveTicketSettings}
+            />
+          )}
+        </main>
+      </div>
 
       {/* MODALS */}
       <CheckoutModal
         open={checkoutOpen}
         business={business}
-        total={cartTotal}
+        total={cartFinalTotal}
+        subtotal={cartSubtotal}
+        discount={cartDiscountAmount}
+        note={activeTicketMeta.orderNote}
         customers={customers}
         selectedCustomerId={selectedCustomerId}
         initialMethod={checkoutInitialMethod}
@@ -2093,7 +2634,10 @@ export default function App() {
         sale={postCheckoutSale}
         business={business}
         customers={customers}
+        ticketSubtitle={securityConfig.ticketSubtitle}
+        ticketFooter={securityConfig.ticketFooter}
         onClose={() => setPostCheckoutSale(null)}
+        onPrintSale={handlePrintSale}
       />
 
       <CustomItemModal
@@ -2104,6 +2648,8 @@ export default function App() {
 
       <ScannerModal
         open={scannerOpen}
+        cartCount={cart.reduce((acc, it) => acc + it.qty, 0)}
+        cartTotal={cartFinalTotal}
         onScan={handleScanBarcode}
         onClose={() => setScannerOpen(false)}
       />
@@ -2136,8 +2682,11 @@ export default function App() {
         sale={activeDetailSale}
         business={business}
         customers={customers}
+        ticketSubtitle={securityConfig.ticketSubtitle}
+        ticketFooter={securityConfig.ticketFooter}
         onClose={() => setDetailSaleId(null)}
         onRefund={handleRefundSale}
+        onPrintSale={handlePrintSale}
       />
 
       <ProductModal
@@ -2217,6 +2766,14 @@ export default function App() {
         onClose={() => setQrMenuOpen(false)}
       />
 
+      <LogoModal
+        open={logoModalOpen}
+        currentUrl={securityConfig.customLogo || ''}
+        onSave={(val) => void handleSaveCustomLogo(val)}
+        onReset={() => void handleResetCustomLogo()}
+        onClose={() => setLogoModalOpen(false)}
+      />
+
       <ConfigModal
         open={configModalOpen}
         currentConfigJson={JSON.stringify(getStoredFirebaseConfig(), null, 2)}
@@ -2235,6 +2792,17 @@ export default function App() {
         }}
         onClose={() => setConfigModalOpen(false)}
         onCopied={() => notify('Copiado', 'Configuración JSON copiada.', 'info')}
+      />
+
+      <SyncQueueModal
+        open={syncQueueOpen}
+        business={business}
+        isOnline={isOnline}
+        pendingSales={pendingSyncSales}
+        syncingNow={syncingNow}
+        onClose={() => setSyncQueueOpen(false)}
+        onRetrySync={handleRetrySync}
+        onOpenSaleDetail={(id) => setDetailSaleId(id)}
       />
 
       <PinSettingsModal
@@ -2431,6 +2999,13 @@ export default function App() {
           </div>
         ))}
       </div>
+      <PrintableReceipt
+        sale={printSale}
+        business={business}
+        ticketSubtitle={securityConfig.ticketSubtitle}
+        ticketFooter={securityConfig.ticketFooter}
+        paperWidth={securityConfig.receiptWidth || '80mm'}
+      />
     </div>
   );
 }

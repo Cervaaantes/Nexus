@@ -4,6 +4,7 @@ import {
   MessageCircle,
   Pencil,
   Plus,
+  Printer,
   RotateCcw,
   Trash2,
   Utensils,
@@ -295,9 +296,21 @@ export const SaleDetailModal: React.FC<{
   sale: Sale | null;
   business: BusinessId;
   customers: Customer[];
+  ticketSubtitle?: string;
+  ticketFooter?: string;
   onClose: () => void;
   onRefund: (sale: Sale, quantities: Record<number, number>) => Promise<void>;
-}> = ({ sale, business, customers, onClose, onRefund }) => {
+  onPrintSale?: (sale: Sale) => void;
+}> = ({
+  sale,
+  business,
+  customers,
+  ticketSubtitle,
+  ticketFooter,
+  onClose,
+  onRefund,
+  onPrintSale,
+}) => {
   const [refundMode, setRefundMode] = useState(false);
   const [refundQtyMap, setRefundQtyMap] = useState<Record<number, number>>({});
   const [phoneAsk, setPhoneAsk] = useState(false);
@@ -318,7 +331,7 @@ export const SaleDetailModal: React.FC<{
   const savedPhone = matchedCustomer?.telefono?.replace(/\D/g, '') || '';
 
   const sendWhatsApp = (phone?: string | null) => {
-    const msg = buildSaleWhatsAppMessage(sale, business);
+    const msg = buildSaleWhatsAppMessage(sale, business, { ticketSubtitle, ticketFooter });
     openWhatsAppUrl(msg, phone);
   };
 
@@ -336,7 +349,7 @@ export const SaleDetailModal: React.FC<{
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[90vh] w-full max-w-md flex-col space-y-3 rounded-3xl border border-slate-800 bg-slate-900 p-5">
+      <div className="surface-card flex max-h-[90vh] w-full max-w-md flex-col space-y-3 rounded-2xl border border-slate-800 bg-slate-900 p-5">
         <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
           <h3 className="font-display text-sm font-bold text-indigo-400">
             Ticket {getFormattedTicketCode(sale)}
@@ -371,6 +384,20 @@ export const SaleDetailModal: React.FC<{
               {business === 'drinks' && sale.mesa ? ` · ${sale.mesa}` : ''}
             </span>
           </div>
+          {sale.nota && (
+            <div className="flex justify-between gap-2">
+              <span className="text-slate-400">Nota</span>
+              <span className="truncate font-medium text-slate-200">{sale.nota}</span>
+            </div>
+          )}
+          {(sale.descuento || 0) > 0 && (
+            <div className="flex justify-between">
+              <span className="text-slate-400">Descuento</span>
+              <span className="font-mono font-semibold text-amber-400 tabular-nums">
+                -{formatCurrency(sale.descuento || 0)}
+              </span>
+            </div>
+          )}
           <div className="flex justify-between border-t border-slate-800 pt-1.5 font-bold">
             <span className="text-slate-300">Total</span>
             <span className="font-mono text-sm text-emerald-400 tabular-nums">
@@ -462,6 +489,16 @@ export const SaleDetailModal: React.FC<{
             )}
 
             <div className="flex gap-2 border-t border-slate-800 pt-2">
+              {onPrintSale && (
+                <button
+                  type="button"
+                  onClick={() => onPrintSale(sale)}
+                  className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-indigo-500/35 bg-indigo-950/50 text-xs font-bold text-indigo-300 hover:bg-indigo-900/50"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  <span>Imprimir</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setRefundMode(true)}

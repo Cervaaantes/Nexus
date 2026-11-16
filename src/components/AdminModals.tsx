@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy, Database, MessageCircle, Pencil, Plus, Trash2, Vault, X } from 'lucide-react';
+import { Check, Copy, Database, Layers, MessageCircle, Pencil, Plus, Trash2, Vault, X } from 'lucide-react';
 import type {
   BusinessId,
   CajaMovimiento,
+  ComboComponent,
   Entrada,
   Expense,
   ExpenseCategory,
@@ -17,6 +18,7 @@ import {
   getCostPrice,
   getLocalDateKey,
   getSalePrice,
+  isItemCombo,
   isItemPrepared,
   isItemUnlimited,
   openWhatsAppUrl,
@@ -42,6 +44,8 @@ export const ProductModal: React.FC<{
     isUnlimited: boolean;
     isPrepared: boolean;
     allowedOptionIds: string[];
+    isCombo: boolean;
+    comboItems: ComboComponent[];
   }) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }> = ({
@@ -63,44 +67,98 @@ export const ProductModal: React.FC<{
   const [unlimited, setUnlimited] = useState(false);
   const [prepared, setPrepared] = useState(false);
   const [allowedIds, setAllowedIds] = useState<string[]>([]);
+  const [isCombo, setIsCombo] = useState(false);
+  const [comboItems, setComboItems] = useState<ComboComponent[]>([]);
+  const [comboPickId, setComboPickId] = useState('');
+  const [comboPickQty, setComboPickQty] = useState('1');
+  const [comboError, setComboError] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (open) {
+      const comboActive = Boolean(editingProduct && isItemCombo(editingProduct));
       setNombre(editingProduct?.nombre || '');
       setCodigo(editingProduct?.codigo || '');
       setCategoria(editingProduct?.categoria || categories[0] || 'General');
       setCost(editingProduct ? String(getCostPrice(editingProduct)) : '');
       setPrice(editingProduct ? String(getSalePrice(editingProduct)) : '');
       setStockMin(String(editingProduct?.stockMinimo ?? 5));
-      setUnlimited(Boolean(editingProduct && isItemUnlimited(editingProduct) && !isItemPrepared(editingProduct)));
-      setPrepared(Boolean(editingProduct && isItemPrepared(editingProduct)));
+      setUnlimited(
+        Boolean(
+          editingProduct &&
+            !comboActive &&
+            isItemUnlimited(editingProduct) &&
+            !isItemPrepared(editingProduct)
+        )
+      );
+      setPrepared(Boolean(editingProduct && !comboActive && isItemPrepared(editingProduct)));
       setAllowedIds(editingProduct?.allowedOptionIds || []);
+      setIsCombo(comboActive);
+      setComboItems(
+        editingProduct?.comboItems ? editingProduct.comboItems.map((c) => ({ ...c })) : []
+      );
+      setComboPickId('');
+      setComboPickQty('1');
+      setComboError('');
       setSaving(false);
     }
   }, [open, editingProduct, categories]);
 
   if (!open) return null;
 
-  const baseOptions = products.filter((p) => !p.isRecipe && !isItemPrepared(p));
+  const baseOptions = products.filter(
+    (p) => !p.isRecipe && !isItemPrepared(p) && !isItemCombo(p) && p.id !== editingProduct?.id
+  );
+
+  const estimatedComboCost = comboItems.reduce((acc, ci) => {
+    const p = products.find((x) => x.id === ci.productId);
+    return acc + (p ? getCostPrice(p) : 0) * ci.qty;
+  }, 0);
+
+  const handleAddComboItem = () => {
+    if (!comboPickId) return;
+    const prod = baseOptions.find((p) => p.id === comboPickId);
+    if (!prod) return;
+    const qty = Math.max(1, parseInt(comboPickQty || '1', 10) || 1);
+    setComboItems((prev) => {
+      const idx = prev.findIndex((c) => c.productId === prod.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = { ...next[idx], qty: next[idx].qty + qty };
+        return next;
+      }
+      return [...prev, { productId: prod.id, nombre: prod.nombre, qty }];
+    });
+    setComboPickId('');
+    setComboPickQty('1');
+    setComboError('');
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const salePrice = parseFloat(price);
     if (!nombre.trim() || !salePrice || salePrice <= 0 || saving) return;
+    if (isCombo && comboItems.length === 0) {
+      setComboError('Agrega al menos 1 producto base al combo.');
+      return;
+    }
     setSaving(true);
     try {
+      const parsedCost = parseFloat(cost || '0') || 0;
+      const effectiveCost = isCombo && parsedCost <= 0 ? estimatedComboCost : parsedCost;
       await onSave({
         id: editingProduct?.id,
         nombre: nombre.trim(),
         codigo: codigo.trim(),
         categoria,
-        precioCosto: parseFloat(cost || '0') || 0,
+        precioCosto: effectiveCost,
         precioVenta: salePrice,
         stockMinimo: parseInt(stockMin || '5', 10) || 5,
-        isUnlimited: unlimited,
-        isPrepared: prepared,
-        allowedOptionIds: prepared ? allowedIds : [],
+        isUnlimited: isCombo ? false : unlimited,
+        isPrepared: isCombo ? false : prepared,
+        allowedOptionIds: !isCombo && prepared ? allowedIds : [],
+        isCombo,
+        comboItems: isCombo ? comboItems : [],
       });
       onClose();
     } finally {
@@ -172,14 +230,16 @@ export const ProductModal: React.FC<{
 
         <div className="grid grid-cols-2 gap-2.5">
           <div>
-            <label className="mb-1 block text-xs text-slate-400">Costo ($)</label>
+            <label className="mb-1 block text-xs text-slate-400">
+              {isCombo ? 'Costo ref. ($)' : 'Costo ($)'}
+            </label>
             <input
               type="number"
               step="0.01"
               min="0"
               value={cost}
               onChange={(e) => setCost(e.target.value)}
-              placeholder="0.00"
+              placeholder={isCombo ? estimatedComboCost.toFixed(2) : '0.00'}
               className="h-11 w-full rounded-2xl border border-slate-800 bg-slate-950 px-3 font-mono text-sm text-white focus:border-indigo-500 focus:outline-none"
             />
           </div>
@@ -198,36 +258,52 @@ export const ProductModal: React.FC<{
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-3 border-t border-slate-800 pt-2.5">
-          <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-amber-400">
-            <input
-              type="checkbox"
-              checked={unlimited}
-              onChange={(e) => setUnlimited(e.target.checked)}
-              className="h-4 w-4 accent-amber-500"
-            />
-            <span>Ilimitado</span>
-          </label>
-          {!unlimited && (
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-slate-400">Stock mín:</span>
+        {!isCombo && (
+          <div className="flex items-center justify-between gap-3 border-t border-slate-800 pt-2.5">
+            <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-amber-400">
               <input
-                type="number"
-                min="0"
-                value={stockMin}
-                onChange={(e) => setStockMin(e.target.value)}
-                className="h-10 w-20 rounded-xl border border-slate-800 bg-slate-950 text-center font-mono text-xs font-bold text-rose-400"
+                type="checkbox"
+                checked={unlimited}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setUnlimited(checked);
+                  if (checked) {
+                    setPrepared(false);
+                    setIsCombo(false);
+                  }
+                }}
+                className="h-4 w-4 accent-amber-500"
               />
-            </div>
-          )}
-        </div>
+              <span>Ilimitado</span>
+            </label>
+            {!unlimited && (
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-slate-400">Stock mín:</span>
+                <input
+                  type="number"
+                  min="0"
+                  value={stockMin}
+                  onChange={(e) => setStockMin(e.target.value)}
+                  className="h-10 w-20 rounded-xl border border-slate-800 bg-slate-950 text-center font-mono text-xs font-bold text-rose-400"
+                />
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="space-y-2 rounded-2xl border border-slate-800 bg-slate-950 p-3">
           <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-emerald-400">
             <input
               type="checkbox"
               checked={prepared}
-              onChange={(e) => setPrepared(e.target.checked)}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setPrepared(checked);
+                if (checked) {
+                  setUnlimited(false);
+                  setIsCombo(false);
+                }
+              }}
               className="h-4 w-4 accent-emerald-500"
             />
             <span>Es Preparado (elige base al vender)</span>
@@ -252,6 +328,119 @@ export const ProductModal: React.FC<{
                   <span>{bp.nombre}</span>
                 </label>
               ))}
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-2.5 rounded-2xl border border-slate-800 bg-slate-950 p-3">
+          <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-indigo-400">
+            <input
+              type="checkbox"
+              checked={isCombo}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setIsCombo(checked);
+                if (checked) {
+                  setUnlimited(false);
+                  setPrepared(false);
+                }
+                setComboError('');
+              }}
+              className="h-4 w-4 accent-indigo-500"
+            />
+            <Layers className="h-3.5 w-3.5" />
+            <span>Es Combo / Paquete (descuenta ingredientes)</span>
+          </label>
+
+          {isCombo && (
+            <div className="space-y-2.5 border-t border-slate-800 pt-2.5">
+              <div className="flex gap-1.5">
+                <select
+                  value={comboPickId}
+                  onChange={(e) => setComboPickId(e.target.value)}
+                  className="h-10 min-w-0 flex-1 rounded-xl border border-slate-800 bg-slate-900 px-2.5 text-xs text-white focus:border-indigo-500 focus:outline-none"
+                >
+                  <option value="">Elegir producto...</option>
+                  {baseOptions.map((bp) => (
+                    <option key={bp.id} value={bp.id}>
+                      {bp.nombre} ({isItemUnlimited(bp) ? '∞' : `${bp.stockTotal || 0} pzs`})
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  min="1"
+                  value={comboPickQty}
+                  onChange={(e) => setComboPickQty(e.target.value)}
+                  aria-label="Cantidad por combo"
+                  className="h-10 w-14 rounded-xl border border-slate-800 bg-slate-900 text-center font-mono text-xs font-bold text-white focus:border-indigo-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddComboItem}
+                  className="flex h-10 items-center gap-1 rounded-xl bg-indigo-600 px-3 text-xs font-bold text-white hover:bg-indigo-500"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Agregar</span>
+                </button>
+              </div>
+
+              {comboItems.length === 0 ? (
+                <p className="py-1 text-center text-[11px] text-slate-500">
+                  Agrega los productos que incluye este paquete.
+                </p>
+              ) : (
+                <div className="max-h-32 space-y-1 overflow-y-auto">
+                  {comboItems.map((ci) => {
+                    const compProd = products.find((p) => p.id === ci.productId);
+                    return (
+                      <div
+                        key={ci.productId}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs"
+                      >
+                        <span className="truncate font-semibold text-slate-200">
+                          <span className="font-mono font-bold text-indigo-400">{ci.qty}x</span>{' '}
+                          {compProd?.nombre || ci.nombre}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setComboItems((prev) =>
+                              prev.filter((item) => item.productId !== ci.productId)
+                            )
+                          }
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-rose-400 hover:bg-slate-800"
+                          aria-label="Quitar componente"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                <span>
+                  Costo estimado:{' '}
+                  <strong className="font-mono text-amber-300">
+                    {formatCurrency(estimatedComboCost)}
+                  </strong>
+                </span>
+                {estimatedComboCost > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setCost(estimatedComboCost.toFixed(2))}
+                    className="font-bold text-indigo-400 hover:underline"
+                  >
+                    Aplicar costo
+                  </button>
+                )}
+              </div>
+
+              {comboError && (
+                <p className="text-[11px] font-semibold text-rose-400">{comboError}</p>
+              )}
             </div>
           )}
         </div>
