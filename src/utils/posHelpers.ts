@@ -183,6 +183,7 @@ export function getDefaultSecurityConfig(business: BusinessId): SecurityConfig {
   return {
     pinHash: '',
     pinEnabled: false,
+    lockBarAccess: false,
     protectedActions: defaultActions,
   };
 }

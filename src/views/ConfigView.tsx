@@ -4,12 +4,14 @@ import {
   Database,
   Download,
   Image as ImageIcon,
+  Lock,
   Moon,
   Palette,
   Printer,
   QrCode,
   Shield,
   Sliders,
+  Smartphone,
   Sparkles,
   Sun,
 } from 'lucide-react';
@@ -37,6 +39,10 @@ interface ConfigViewProps {
   hasCustomLogo: boolean;
   securityConfig: SecurityConfig;
   firebaseProjectId: string;
+  deviceDefaultBusiness: BusinessId;
+  barAccessLocked: boolean;
+  onChangeDeviceDefaultBusiness: (biz: BusinessId) => void;
+  onToggleBarAccessLock: () => void;
   onOpenLogoModal: () => void;
   onOpenQrMenu: () => void;
   onOpenPinSettings: () => void;
@@ -100,6 +106,10 @@ export const ConfigView: React.FC<ConfigViewProps> = ({
   hasCustomLogo,
   securityConfig,
   firebaseProjectId,
+  deviceDefaultBusiness,
+  barAccessLocked,
+  onChangeDeviceDefaultBusiness,
+  onToggleBarAccessLock,
   onOpenLogoModal,
   onOpenQrMenu,
   onOpenPinSettings,
@@ -412,6 +422,86 @@ export const ConfigView: React.FC<ConfigViewProps> = ({
             </div>
             <div className="w-40 shrink-0">
               <PWAInstallButton variant="full" />
+            </div>
+          </div>
+
+          {/* Inicio por dispositivo y Acceso a Nexus Bar */}
+          <div className="surface-card space-y-3 rounded-3xl border border-cyan-500/20 bg-slate-900/90 p-4 sm:col-span-2 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-cyan-500/30 bg-cyan-500/10 text-cyan-300">
+                  <Smartphone className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="font-display text-sm font-bold text-white">
+                    Inicio en este celular y Acceso al Bar
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Por defecto otros celulares abren en Nexus POS; solo aquí puedes fijar Nexus Bar
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-2 rounded-2xl border border-slate-800 bg-slate-950/80 p-3.5">
+                <p className="text-xs font-bold text-slate-200">
+                  Al abrir la app en ESTE dispositivo
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onChangeDeviceDefaultBusiness('comercial')}
+                    className={`min-h-[40px] rounded-xl border px-3 text-xs font-bold transition-colors ${
+                      deviceDefaultBusiness === 'comercial'
+                        ? 'border-indigo-500 bg-indigo-600 text-white'
+                        : 'border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    Nexus POS
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeDeviceDefaultBusiness('drinks')}
+                    className={`min-h-[40px] rounded-xl border px-3 text-xs font-bold transition-colors ${
+                      deviceDefaultBusiness === 'drinks'
+                        ? 'border-cyan-500 bg-cyan-500 text-slate-950'
+                        : 'border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    Nexus Bar
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  Guardado solo en este teléfono. Los demás celulares siempre inician en Nexus POS.
+                </p>
+              </div>
+
+              <div className="flex flex-col justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-950/80 p-3.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="flex items-center gap-1.5 text-xs font-bold text-slate-200">
+                      <Lock className="h-3.5 w-3.5 text-cyan-400" />
+                      <span>Bloquear Nexus Bar con NIP</span>
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-400">
+                      Si alguien intenta cambiar a Nexus Bar desde otro celular, pedirá tu NIP de 4
+                      dígitos.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onToggleBarAccessLock}
+                    className={`min-h-[38px] shrink-0 rounded-xl px-3.5 text-xs font-bold transition-colors ${
+                      barAccessLocked
+                        ? 'bg-emerald-600 text-white hover:bg-emerald-500'
+                        : 'border border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
+                    }`}
+                  >
+                    {barAccessLocked ? 'Activo' : 'Activar'}
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
 

@@ -93,6 +93,39 @@ export const PinSettingsModal: React.FC<PinSettingsModalProps> = ({
           </button>
         </div>
 
+        {business === 'drinks' && (
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-cyan-500/25 bg-cyan-950/20 p-3.5">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-white">Pedir NIP para entrar al Bar</p>
+              <p className="text-[11px] text-slate-400">
+                Otros celulares abrirán en Nexus POS y pedirán NIP para ver Nexus Bar
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (!hasPin && !config.lockBarAccess) {
+                  onRequestSetPin();
+                  return;
+                }
+                const nextLocked = !config.lockBarAccess;
+                void onSaveConfig({
+                  ...config,
+                  pinEnabled: nextLocked ? true : config.pinEnabled,
+                  lockBarAccess: nextLocked,
+                });
+              }}
+              className={`min-h-[40px] shrink-0 rounded-xl px-3.5 text-xs font-bold transition-colors ${
+                config.lockBarAccess && config.pinEnabled
+                  ? 'bg-cyan-500 text-slate-950 hover:bg-cyan-400'
+                  : 'border border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
+              }`}
+            >
+              {config.lockBarAccess && config.pinEnabled ? 'Bloqueado' : 'Activar'}
+            </button>
+          </div>
+        )}
+
         <button
           type="button"
           onClick={onRequestSetPin}

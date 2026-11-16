@@ -169,14 +169,27 @@ function getInitialTables(): Record<string, SaleItem[]> {
   return { ...DEFAULT_TABLES_BAR };
 }
 
+const DEVICE_DEFAULT_BIZ_KEY = 'nexus_device_default_business';
+
+function getInitialDeviceDefaultBusiness(): BusinessId {
+  try {
+    return localStorage.getItem(DEVICE_DEFAULT_BIZ_KEY) === 'drinks' ? 'drinks' : 'comercial';
+  } catch {
+    return 'comercial';
+  }
+}
+
 export default function App() {
   const [{ db }] = useState<{ db: Firestore }>(() => {
     const { db: firestore } = initFirebaseClient();
     return { db: firestore };
   });
 
-  // Branch & Navigation (Nexus Bar is primary default)
-  const [business, setBusiness] = useState<BusinessId>('drinks');
+  // Branch & Navigation (New/other devices default to Nexus POS; owner device can opt into Nexus Bar)
+  const [deviceDefaultBusiness, setDeviceDefaultBusiness] = useState<BusinessId>(
+    getInitialDeviceDefaultBusiness
+  );
+  const [business, setBusiness] = useState<BusinessId>(getInitialDeviceDefaultBusiness);
   const [activeTab, setActiveTab] = useState<TabId>('home');
   const [invSubTab, setInvSubTab] = useState<InvSubTab>('prodList');
   const [finanzasSubTab, setFinanzasSubTab] = useState<FinanzasSubTab>('resumen');
@@ -231,10 +244,13 @@ export default function App() {
   const [entradas, setEntradas] = useState<Entrada[]>([]);
   const [cajaMovs, setCajaMovs] = useState<CajaMovimiento[]>([]);
   const [securityConfig, setSecurityConfig] = useState<SecurityConfig>(() =>
+    getInitialSecurity(getInitialDeviceDefaultBusiness())
+  );
+  const [drinksSecurity, setDrinksSecurity] = useState<SecurityConfig>(() =>
     getInitialSecurity('drinks')
   );
   const [customCategories, setCustomCategories] = useState<string[]>(() =>
-    getInitialCategories('drinks')
+    getInitialCategories(getInitialDeviceDefaultBusiness())
   );
 
   // Venta / Cart / Tables (Tables strictly for 'drinks')
@@ -292,13 +308,14 @@ export default function App() {
     mode: 'verify' | 'create';
     title: string;
     subtitle: string;
+    expectedHash?: string;
   }>({
     open: false,
     mode: 'verify',
     title: 'Autorización NIP',
     subtitle: 'Ingresa tu NIP de 4 dígitos',
   });
-  const pendingPinActionRef = useRef<(() => void | Promise<void>) | null>(null);
+  const pendingPinActionRef = useRef<((hash?: string) => void | Promise<void>) | null>(null);
 
   // Confirmation Dialog State (replaces native confirm())
   const [confirmState, setConfirmState] = useState<{
@@ -508,6 +525,32 @@ export default function App() {
     };
   }, [db, business]);
 
+  // Keep Nexus Bar security lock state synced across devices even when starting on Nexus POS
+  useEffect(() => {
+    const drinksSecRef = doc(db, getColName('configuracion', 'drinks'), 'security');
+    const unsub = onSnapshot(drinksSecRef, (snap) => {
+      if (snap.exists()) {
+        const data = snap.data() as Partial<SecurityConfig>;
+        const defaults = getDefaultSecurityConfig('drinks');
+        const merged: SecurityConfig = {
+          ...defaults,
+          ...data,
+          protectedActions: {
+            ...defaults.protectedActions,
+            ...(data.protectedActions || {}),
+          },
+        };
+        setDrinksSecurity(merged);
+        try {
+          localStorage.setItem('pos_security_drinks', JSON.stringify(merged));
+        } catch {
+          // ignore
+        }
+      }
+    });
+    return () => unsub();
+  }, [db]);
+
   // Merged Categories
   const categories = useMemo(() => {
     const set = new Set<string>(customCategories);
@@ -584,7 +627,7 @@ export default function App() {
   }, []);
 
   // Branch switch handler: ALWAYS resets to Home ('home') & closes transient panels
-  const handleChangeBusiness = useCallback((nextBiz: BusinessId) => {
+  const applyBusinessSwitch = useCallback((nextBiz: BusinessId) => {
     setBusiness(nextBiz);
     setActiveTab('home');
     setInvSubTab('prodList');
@@ -600,6 +643,32 @@ export default function App() {
     setConsolidatedCustomerId(null);
     setAbonoCustomerId(null);
   }, []);
+
+  const handleChangeBusiness = useCallback(
+    (nextBiz: BusinessId) => {
+      if (
+        nextBiz === 'drinks' &&
+        business !== 'drinks' &&
+        drinksSecurity.lockBarAccess &&
+        drinksSecurity.pinEnabled &&
+        drinksSecurity.pinHash
+      ) {
+        pendingPinActionRef.current = () => {
+          applyBusinessSwitch('drinks');
+        };
+        setPinModalState({
+          open: true,
+          mode: 'verify',
+          title: 'Acceso a Nexus Bar',
+          subtitle: 'Ingresa tu NIP de 4 dígitos para entrar al Bar',
+          expectedHash: drinksSecurity.pinHash,
+        });
+        return;
+      }
+      applyBusinessSwitch(nextBiz);
+    },
+    [business, drinksSecurity, applyBusinessSwitch]
+  );
 
   // Navigation handler
   const handleNavigate = useCallback(
@@ -1964,6 +2033,9 @@ export default function App() {
   const handleSaveSecurityConfig = useCallback(
     async (next: SecurityConfig) => {
       setSecurityConfig(next);
+      if (business === 'drinks') {
+        setDrinksSecurity(next);
+      }
       try {
         localStorage.setItem(`pos_security_${business}`, JSON.stringify(next));
       } catch {
@@ -1976,6 +2048,126 @@ export default function App() {
     },
     [db, business, notify]
   );
+
+  const handleSaveDrinksSecurityConfig = useCallback(
+    async (next: SecurityConfig) => {
+      setDrinksSecurity(next);
+      if (business === 'drinks') {
+        setSecurityConfig(next);
+      }
+      try {
+        localStorage.setItem('pos_security_drinks', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      await setDoc(doc(db, getColName('configuracion', 'drinks'), 'security'), next, {
+        merge: true,
+      });
+    },
+    [db, business]
+  );
+
+  const handleChangeDeviceDefaultBusiness = useCallback(
+    (target: BusinessId) => {
+      const saveLocal = () => {
+        try {
+          localStorage.setItem(DEVICE_DEFAULT_BIZ_KEY, target);
+        } catch {
+          // ignore
+        }
+        setDeviceDefaultBusiness(target);
+        notify(
+          'Inicio actualizado',
+          target === 'drinks'
+            ? 'Este dispositivo abrirá directo en Nexus Bar.'
+            : 'Este dispositivo abrirá en Nexus POS.',
+          'success'
+        );
+      };
+
+      if (
+        target === 'drinks' &&
+        drinksSecurity.lockBarAccess &&
+        drinksSecurity.pinEnabled &&
+        drinksSecurity.pinHash
+      ) {
+        pendingPinActionRef.current = saveLocal;
+        setPinModalState({
+          open: true,
+          mode: 'verify',
+          title: 'Autorización NIP',
+          subtitle: 'Confirma tu NIP para fijar Nexus Bar al iniciar en este celular',
+          expectedHash: drinksSecurity.pinHash,
+        });
+        return;
+      }
+
+      saveLocal();
+    },
+    [drinksSecurity, notify]
+  );
+
+  const handleToggleBarAccessLock = useCallback(() => {
+    const activePinHash = drinksSecurity.pinHash || securityConfig.pinHash;
+    const isCurrentlyLocked = Boolean(
+      drinksSecurity.lockBarAccess && drinksSecurity.pinEnabled && drinksSecurity.pinHash
+    );
+
+    if (isCurrentlyLocked) {
+      pendingPinActionRef.current = async () => {
+        await handleSaveDrinksSecurityConfig({
+          ...drinksSecurity,
+          lockBarAccess: false,
+        });
+        notify('Bloqueo desactivado', 'Cualquier dispositivo podrá cambiar a Nexus Bar.', 'info');
+      };
+      setPinModalState({
+        open: true,
+        mode: 'verify',
+        title: 'Desbloquear Nexus Bar',
+        subtitle: 'Ingresa tu NIP actual para quitar el bloqueo del Bar',
+        expectedHash: drinksSecurity.pinHash,
+      });
+      return;
+    }
+
+    if (!activePinHash) {
+      pendingPinActionRef.current = async (newHash?: string) => {
+        if (!newHash) return;
+        await handleSaveDrinksSecurityConfig({
+          ...drinksSecurity,
+          pinHash: newHash,
+          pinEnabled: true,
+          lockBarAccess: true,
+        });
+        notify(
+          'Nexus Bar protegido',
+          'Otros celulares abrirán en Nexus POS y pedirán NIP para entrar al Bar.',
+          'success'
+        );
+      };
+      setPinModalState({
+        open: true,
+        mode: 'create',
+        title: 'Crear NIP para Nexus Bar',
+        subtitle: 'Elige 4 dígitos para proteger el acceso al Bar',
+      });
+      return;
+    }
+
+    void handleSaveDrinksSecurityConfig({
+      ...drinksSecurity,
+      pinHash: activePinHash,
+      pinEnabled: true,
+      lockBarAccess: true,
+    }).then(() => {
+      notify(
+        'Nexus Bar protegido',
+        'Otros celulares abrirán en Nexus POS y pedirán NIP para entrar al Bar.',
+        'success'
+      );
+    });
+  }, [drinksSecurity, securityConfig.pinHash, handleSaveDrinksSecurityConfig, notify]);
 
   // QR Menu URL Save
 
@@ -2673,6 +2865,12 @@ export default function App() {
               hasCustomLogo={Boolean(securityConfig.customLogo)}
               securityConfig={securityConfig}
               firebaseProjectId={getStoredFirebaseConfig().projectId || ''}
+              deviceDefaultBusiness={deviceDefaultBusiness}
+              barAccessLocked={Boolean(
+                drinksSecurity.lockBarAccess && drinksSecurity.pinEnabled && drinksSecurity.pinHash
+              )}
+              onChangeDeviceDefaultBusiness={handleChangeDeviceDefaultBusiness}
+              onToggleBarAccessLock={handleToggleBarAccessLock}
               onOpenLogoModal={() => setLogoModalOpen(true)}
               onOpenQrMenu={() => setQrMenuOpen(true)}
               onOpenPinSettings={() => setPinSettingsOpen(true)}
@@ -2901,18 +3099,22 @@ export default function App() {
         mode={pinModalState.mode}
         title={pinModalState.title}
         subtitle={pinModalState.subtitle}
-        expectedHash={securityConfig.pinHash}
+        expectedHash={pinModalState.expectedHash || securityConfig.pinHash}
         onSuccess={(_code, hash) => {
           setPinModalState((prev) => ({ ...prev, open: false }));
+          const fn = pendingPinActionRef.current;
+          pendingPinActionRef.current = null;
           if (pinModalState.mode === 'create') {
-            void handleSaveSecurityConfig({
-              ...securityConfig,
-              pinHash: hash,
-              pinEnabled: true,
-            });
-          } else if (pendingPinActionRef.current) {
-            const fn = pendingPinActionRef.current;
-            pendingPinActionRef.current = null;
+            if (fn) {
+              void fn(hash);
+            } else {
+              void handleSaveSecurityConfig({
+                ...securityConfig,
+                pinHash: hash,
+                pinEnabled: true,
+              });
+            }
+          } else if (fn) {
             void fn();
           }
         }}

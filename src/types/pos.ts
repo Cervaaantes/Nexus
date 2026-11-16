@@ -47,6 +47,7 @@ export type ProtectedAction =
 export interface SecurityConfig {
   pinHash: string;
   pinEnabled: boolean;
+  lockBarAccess?: boolean;
   protectedActions: Record<ProtectedAction, boolean>;
   qrMenuUrl?: string;
   customLogo?: string;
