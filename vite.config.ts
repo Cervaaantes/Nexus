@@ -13,7 +13,7 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         includeAssets: [],
         manifest: {
-          id: '/nexus',
+          id: '/',
           name: 'Nexus POS & Bar',
           short_name: 'Nexus',
           description: 'Punto de venta multi-sucursal Offline-First con inventario PEPS y sincronización en tiempo real.',
