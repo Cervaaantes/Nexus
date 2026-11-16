@@ -762,16 +762,32 @@ export default function App() {
 
   const handlePullRefresh = useCallback(async () => {
     try {
-      if ('serviceWorker' in navigator) {
+      if ('serviceWorker' in navigator && navigator.onLine) {
         await Promise.race([
-          navigator.serviceWorker.getRegistration().then((reg) => reg?.update()),
-          new Promise<void>((resolve) => setTimeout(resolve, 550)),
+          navigator.serviceWorker.getRegistration().then(async (reg) => {
+            if (!reg) return;
+            await reg.update();
+            const pending = reg.installing || reg.waiting;
+            if (pending) {
+              await new Promise<void>((resolve) => {
+                const onState = () => {
+                  if (pending.state === 'activated' || pending.state === 'redundant') {
+                    pending.removeEventListener('statechange', onState);
+                    resolve();
+                  }
+                };
+                pending.addEventListener('statechange', onState);
+                setTimeout(resolve, 1200);
+              });
+            }
+          }),
+          new Promise<void>((resolve) => setTimeout(resolve, 2000)),
         ]);
       }
     } catch {
       // ignore SW update check errors offline
     }
-    await new Promise<void>((resolve) => setTimeout(resolve, 240));
+    await new Promise<void>((resolve) => setTimeout(resolve, 200));
     window.location.reload();
   }, []);
 

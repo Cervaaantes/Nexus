@@ -11,7 +11,7 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['nexus-favicon.svg', 'logo-bar.svg', 'logo-pos.svg', 'nexus-touch-180.png'],
+        includeAssets: [],
         manifest: {
           id: '/nexus',
           name: 'Nexus POS & Bar',
