@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { UserCheck, UserPlus, X } from 'lucide-react';
 import type { Customer } from '../types/pos';
-import { normalizeTxt } from '../utils/posHelpers';
+import { formatCurrency, normalizeTxt } from '../utils/posHelpers';
 
 interface CustomerPickerProps {
   customers: Customer[];
@@ -185,28 +185,38 @@ export const CustomerPicker: React.FC<CustomerPickerProps> = ({
             <span className="text-[11px] text-slate-400">Mostrador</span>
           </button>
 
-          {quickResults.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
-                onSelect(c.id, c.nombre);
-                setQuery(c.nombre);
-                setIsOpen(false);
-              }}
-              className={`mt-0.5 flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs transition-colors ${
-                selectedCustomerId === c.id
-                  ? 'bg-indigo-600/25 text-white'
-                  : 'text-slate-200 hover:bg-slate-800'
-              }`}
-            >
-              <span className="truncate font-semibold">{c.nombre}</span>
-              <span className="ml-2 shrink-0 font-mono text-[11px] text-slate-400 tabular-nums">
-                {c.telefono || 'Sin tel.'}
-              </span>
-            </button>
-          ))}
+          {quickResults.map((c) => {
+            const debt = parseFloat(String(c.deuda ?? c.deudaTotal ?? 0)) || 0;
+            return (
+              <button
+                key={c.id}
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  onSelect(c.id, c.nombre);
+                  setQuery(c.nombre);
+                  setIsOpen(false);
+                }}
+                className={`mt-0.5 flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-xs transition-colors ${
+                  selectedCustomerId === c.id
+                    ? 'bg-indigo-600/25 text-white'
+                    : 'text-slate-200 hover:bg-slate-800'
+                }`}
+              >
+                <span className="truncate font-semibold">{c.nombre}</span>
+                <span className="ml-auto flex shrink-0 items-center gap-1.5">
+                  {debt > 0 && (
+                    <span className="rounded-md bg-rose-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-rose-300 tabular-nums">
+                      Debe {formatCurrency(debt)}
+                    </span>
+                  )}
+                  <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                    {c.telefono || 'Sin tel.'}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
 
           {!isShowingDefault && quickResults.length === 0 && (
             <button

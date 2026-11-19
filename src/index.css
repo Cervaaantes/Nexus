@@ -320,6 +320,11 @@ html[data-theme="light"] .cal-btn-idle:hover {
     radial-gradient(ellipse 55% 35% at 88% 10%, var(--shell-glow-b), transparent 65%);
 }
 
+.nexus-app-viewport {
+  height: 100dvh;
+  height: var(--nexus-vv-height, 100dvh);
+}
+
 /* Tactile single-elevation card surface */
 .surface-card {
   box-shadow:

@@ -24,6 +24,7 @@ import {
   Home,
   Info,
   Landmark,
+  Lock,
   Menu,
   Moon,
   Package,
@@ -52,6 +53,7 @@ import type {
   InvSubTab,
   Merma,
   PaymentMethod,
+  PaymentSplit,
   Product,
   ProtectedAction,
   Sale,
@@ -62,6 +64,8 @@ import type {
   ThemeMode,
 } from './types/pos';
 import {
+  computeLocationDeductionMap,
+  computeLocationRestoreMap,
   computePepsDeduction,
   formatCurrency,
   getBusinessLabel,
@@ -70,6 +74,7 @@ import {
   getEffectiveStock,
   getLocalDateKey,
   getSalePrice,
+  getStorageLocations,
   isItemCombo,
   isItemPrepared,
   isItemUnlimited,
@@ -87,6 +92,17 @@ import { CheckoutModal } from './components/CheckoutModal';
 import { PostCheckoutModal } from './components/PostCheckoutModal';
 import { PinModal } from './components/PinModal';
 import { PinSettingsModal } from './components/PinSettingsModal';
+import { BarLockOverlay } from './components/BarLockOverlay';
+import {
+  ManageLocationsModal,
+  TransferStockModal,
+  UNASSIGNED_LOC_KEY,
+} from './components/LocationModals';
+import {
+  AbonoModal,
+  type AbonoPaymentMethod,
+  type AbonoReceiptInfo,
+} from './components/AbonoModal';
 import { PrintableReceipt } from './components/PrintableReceipt';
 import { PullToRefreshIndicator, usePullToRefresh } from './components/PullToRefresh';
 import { ScannerModal, type ScanFeedbackResult } from './components/ScannerModal';
@@ -170,6 +186,7 @@ function getInitialTables(): Record<string, SaleItem[]> {
 }
 
 const DEVICE_DEFAULT_BIZ_KEY = 'nexus_device_default_business';
+const BAR_SESSION_TIMEOUT_MS = 20 * 60 * 1000;
 
 function getInitialDeviceDefaultBusiness(): BusinessId {
   try {
@@ -292,7 +309,6 @@ export default function App() {
   }>({ open: false, customer: null });
   const [consolidatedCustomerId, setConsolidatedCustomerId] = useState<string | null>(null);
   const [abonoCustomerId, setAbonoCustomerId] = useState<string | null>(null);
-  const [abonoAmount, setAbonoAmount] = useState('');
   const [abonoBusy, setAbonoBusy] = useState(false);
 
   const [cajaOpen, setCajaOpen] = useState(false);
@@ -301,6 +317,13 @@ export default function App() {
   const [logoModalOpen, setLogoModalOpen] = useState(false);
   const [configModalOpen, setConfigModalOpen] = useState(false);
   const [pinSettingsOpen, setPinSettingsOpen] = useState(false);
+  const [manageLocationsOpen, setManageLocationsOpen] = useState(false);
+  const [transferStockModalState, setTransferStockModalState] = useState<{
+    open: boolean;
+    product: Product | null;
+  }>({ open: false, product: null });
+  const [barSessionUnlocked, setBarSessionUnlocked] = useState(false);
+  const lastBarActivityRef = useRef<number>(Date.now());
 
   // PIN Guard State
   const [pinModalState, setPinModalState] = useState<{
@@ -336,13 +359,17 @@ export default function App() {
   // Toasts
   const [toasts, setToasts] = useState<AppToast[]>([]);
 
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
   const notify = useCallback(
     (title: string, message: string, type: AppToast['type'] = 'info') => {
       const id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      setToasts((prev) => [...prev.slice(-2), { id, title, message, type }]);
+      setToasts((prev) => [...prev.slice(-1), { id, title, message, type }]);
       setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 3600);
+      }, 2400);
     },
     []
   );
@@ -408,6 +435,25 @@ export default function App() {
       metaTheme.setAttribute('content', themeMode === 'light' ? '#f1f5f9' : '#040710');
     }
   }, [themeMode, stylePreset, haloEnabled]);
+
+  // Keep viewport height synced with visualViewport so bottom checkout bar rises above mobile keyboard
+  useEffect(() => {
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    if (!vv) return;
+    const syncHeight = () => {
+      const h = Math.round(vv.height);
+      if (h > 200) {
+        document.documentElement.style.setProperty('--nexus-vv-height', `${h}px`);
+      }
+    };
+    syncHeight();
+    vv.addEventListener('resize', syncHeight);
+    vv.addEventListener('scroll', syncHeight);
+    return () => {
+      vv.removeEventListener('resize', syncHeight);
+      vv.removeEventListener('scroll', syncHeight);
+    };
+  }, []);
 
   // Persist Bar tables
   useEffect(() => {
@@ -551,7 +597,7 @@ export default function App() {
     return () => unsub();
   }, [db]);
 
-  // Merged Categories
+  // Merged Categories & Storage Locations
   const categories = useMemo(() => {
     const set = new Set<string>(customCategories);
     products.forEach((p) => {
@@ -559,6 +605,60 @@ export default function App() {
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [customCategories, products]);
+
+  const storageLocations = useMemo(
+    () => getStorageLocations(business, securityConfig),
+    [business, securityConfig]
+  );
+
+  const isBarPinConfigured = Boolean(
+    drinksSecurity.lockBarAccess && drinksSecurity.pinEnabled && drinksSecurity.pinHash
+  );
+  const shouldShowBarLockGate =
+    business === 'drinks' && isBarPinConfigured && !barSessionUnlocked;
+
+  useEffect(() => {
+    if (business !== 'drinks' || !isBarPinConfigured || !barSessionUnlocked) return;
+
+    let lastRecorded = Date.now();
+    lastBarActivityRef.current = lastRecorded;
+
+    const markActivity = () => {
+      const now = Date.now();
+      if (now - lastRecorded >= 3000) {
+        lastRecorded = now;
+        lastBarActivityRef.current = now;
+      }
+    };
+
+    const checkTimeout = () => {
+      if (Date.now() - lastBarActivityRef.current >= BAR_SESSION_TIMEOUT_MS) {
+        setBarSessionUnlocked(false);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        checkTimeout();
+      }
+    };
+
+    window.addEventListener('pointerdown', markActivity, { passive: true, capture: true });
+    window.addEventListener('touchstart', markActivity, { passive: true, capture: true });
+    window.addEventListener('keydown', markActivity, { capture: true });
+    window.addEventListener('scroll', markActivity, { passive: true, capture: true });
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    const intervalId = window.setInterval(checkTimeout, 10_000);
+
+    return () => {
+      window.removeEventListener('pointerdown', markActivity, { capture: true });
+      window.removeEventListener('touchstart', markActivity, { capture: true });
+      window.removeEventListener('keydown', markActivity, { capture: true });
+      window.removeEventListener('scroll', markActivity, { capture: true });
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.clearInterval(intervalId);
+    };
+  }, [business, isBarPinConfigured, barSessionUnlocked]);
 
   // Active Cart (Nexus POS uses posCart; Nexus Bar uses tablesState[activeTable])
   const cart = useMemo(() => {
@@ -646,14 +746,15 @@ export default function App() {
 
   const handleChangeBusiness = useCallback(
     (nextBiz: BusinessId) => {
-      if (
-        nextBiz === 'drinks' &&
-        business !== 'drinks' &&
-        drinksSecurity.lockBarAccess &&
-        drinksSecurity.pinEnabled &&
-        drinksSecurity.pinHash
-      ) {
+      if (nextBiz === 'drinks' && business !== 'drinks' && isBarPinConfigured) {
+        if (barSessionUnlocked) {
+          lastBarActivityRef.current = Date.now();
+          applyBusinessSwitch('drinks');
+          return;
+        }
         pendingPinActionRef.current = () => {
+          lastBarActivityRef.current = Date.now();
+          setBarSessionUnlocked(true);
           applyBusinessSwitch('drinks');
         };
         setPinModalState({
@@ -667,7 +768,7 @@ export default function App() {
       }
       applyBusinessSwitch(nextBiz);
     },
-    [business, drinksSecurity, applyBusinessSwitch]
+    [business, isBarPinConfigured, barSessionUnlocked, drinksSecurity.pinHash, applyBusinessSwitch]
   );
 
   // Navigation handler
@@ -726,6 +827,12 @@ export default function App() {
 
     return { salesToday, lowStockCount, totalReceivable };
   }, [sales, products, customers]);
+
+  const debtorsCount = useMemo(
+    () =>
+      customers.filter((c) => (parseFloat(String(c.deuda ?? c.deudaTotal ?? 0)) || 0) > 0).length,
+    [customers]
+  );
 
   const kdsPendingCount = useMemo(
     () =>
@@ -861,7 +968,8 @@ export default function App() {
   }, []);
 
   const anyModalOpen = Boolean(
-    sidebarOpen ||
+    shouldShowBarLockGate ||
+      sidebarOpen ||
       checkoutOpen ||
       postCheckoutSale ||
       customItemOpen ||
@@ -871,6 +979,8 @@ export default function App() {
       detailSaleId ||
       productModalState.open ||
       manageCatsOpen ||
+      manageLocationsOpen ||
+      transferStockModalState.open ||
       expenseModalState.open ||
       editEntradaTarget ||
       customerModalState.open ||
@@ -1056,6 +1166,7 @@ export default function App() {
       abonoInicial: number;
       montoRecibido: number;
       cambio: number;
+      paymentSplits?: PaymentSplit[];
     }) => {
       if (cart.length === 0 || isSubmittingSale) return;
       if (params.method === 'Crédito' && selectedCustomerId === 'General') {
@@ -1172,6 +1283,9 @@ export default function App() {
           pendiente,
           montoRecibido: params.montoRecibido,
           cambio: params.cambio,
+          ...(params.paymentSplits && params.paymentSplits.length > 0
+            ? { paymentSplits: params.paymentSplits }
+            : {}),
           items: processedItems,
           ...(business === 'drinks'
             ? { mesa: activeTable || 'Barra', kdsStatus: 'Pendiente' as const }
@@ -1188,10 +1302,13 @@ export default function App() {
           });
         });
 
-        // Apply Product stockTotal decrements
+        // Apply Product stockTotal & location stock decrements
         Object.entries(stockDecMap).forEach(([prodId, qtyToSub]) => {
+          const prod = products.find((p) => p.id === prodId);
+          const nextLocMap = computeLocationDeductionMap(prod, qtyToSub, storageLocations);
           batch.update(doc(db, getColName('productos', business), prodId), {
             stockTotal: increment(-qtyToSub),
+            ...(nextLocMap ? { stockByLocation: nextLocMap } : {}),
           });
         });
 
@@ -1238,6 +1355,7 @@ export default function App() {
       customers,
       entradas,
       products,
+      storageLocations,
       db,
       business,
       activeTable,
@@ -1345,9 +1463,12 @@ export default function App() {
       const batch = writeBatch(db);
 
       Object.entries(stockIncMap).forEach(([prodId, qty]) => {
-        if (products.some((p) => p.id === prodId)) {
+        const prod = products.find((p) => p.id === prodId);
+        if (prod) {
+          const nextLocMap = computeLocationRestoreMap(prod, qty, storageLocations);
           batch.update(doc(db, getColName('productos', business), prodId), {
             stockTotal: increment(qty),
+            ...(nextLocMap ? { stockByLocation: nextLocMap } : {}),
           });
         }
       });
@@ -1404,7 +1525,7 @@ export default function App() {
       await batch.commit();
       notify('Devolución aplicada', `Reembolso de ${formatCurrency(refundAmount)}.`, 'success');
     },
-    [db, business, products, entradas, customers, notify]
+    [db, business, products, storageLocations, entradas, customers, notify]
   );
 
   const handleRefundSale = useCallback(
@@ -1546,16 +1667,26 @@ export default function App() {
 
   // Entradas (Lotes PEPS)
   const handleSaveLoteExisting = useCallback(
-    async (params: { productId: string; qty: number; cost: number }): Promise<boolean> => {
+    async (params: {
+      productId: string;
+      qty: number;
+      cost: number;
+      ubicacion: string;
+    }): Promise<boolean> => {
       const prod = products.find((p) => p.id === params.productId);
       if (!prod || params.qty <= 0) {
         notify('Datos inválidos', 'Selecciona un producto y cantidad mayor a cero.', 'warning');
         return false;
       }
+      const targetLoc = params.ubicacion?.trim() || storageLocations[0] || 'Principal';
+      const nextLocMap: Record<string, number> = { ...(prod.stockByLocation || {}) };
+      nextLocMap[targetLoc] = Math.max(0, Number(nextLocMap[targetLoc] || 0)) + params.qty;
+
       const batch = writeBatch(db);
       const prodRef = doc(db, getColName('productos', business), prod.id);
       const updates: Record<string, unknown> = {
         stockTotal: increment(params.qty),
+        stockByLocation: nextLocMap,
       };
       if (params.cost > 0) updates.precioCosto = params.cost;
       batch.update(prodRef, updates);
@@ -1568,14 +1699,19 @@ export default function App() {
         cantidadRestante: params.qty,
         costoUnitario: params.cost,
         inversionTotal: params.qty * params.cost,
+        ubicacion: targetLoc,
         fecha: new Date().toISOString(),
       });
 
       await batch.commit();
-      notify('Lote PEPS registrado', `+${params.qty} pzs de ${prod.nombre}`, 'success');
+      notify(
+        'Lote PEPS registrado',
+        `+${params.qty} pzs de ${prod.nombre} (${targetLoc})`,
+        'success'
+      );
       return true;
     },
-    [products, db, business, notify]
+    [products, storageLocations, db, business, notify]
   );
 
   const handleSaveLoteNewProduct = useCallback(
@@ -1590,15 +1726,18 @@ export default function App() {
       isUnlimited: boolean;
       isPrepared: boolean;
       allowedOptionIds: string[];
+      ubicacion: string;
     }): Promise<boolean> => {
       if (!params.nombre || params.price <= 0) {
         notify('Datos incompletos', 'Ingresa nombre y precio de venta válido.', 'warning');
         return false;
       }
 
+      const targetLoc = params.ubicacion?.trim() || storageLocations[0] || 'Principal';
       const batch = writeBatch(db);
       const prodRef = doc(collection(db, getColName('productos', business)));
       const initialStock = params.isUnlimited || params.isPrepared ? 999999 : Math.max(0, params.qty);
+      const trackLocations = !params.isUnlimited && !params.isPrepared && params.qty > 0;
 
       batch.set(prodRef, {
         nombre: params.nombre,
@@ -1608,12 +1747,13 @@ export default function App() {
         precioVenta: params.price,
         stockMinimo: params.stockMinimo || 5,
         stockTotal: initialStock,
+        ...(trackLocations ? { stockByLocation: { [targetLoc]: params.qty } } : {}),
         isUnlimited: params.isUnlimited || params.isPrepared,
         isPrepared: params.isPrepared,
         allowedOptionIds: params.allowedOptionIds,
       });
 
-      if (!params.isUnlimited && !params.isPrepared && params.qty > 0) {
+      if (trackLocations) {
         const entRef = doc(collection(db, getColName('entradas', business)));
         batch.set(entRef, {
           productoId: prodRef.id,
@@ -1622,15 +1762,16 @@ export default function App() {
           cantidadRestante: params.qty,
           costoUnitario: params.cost,
           inversionTotal: params.qty * params.cost,
+          ubicacion: targetLoc,
           fecha: new Date().toISOString(),
         });
       }
 
       await batch.commit();
-      notify('Producto y lote creados', params.nombre, 'success');
+      notify('Producto y lote creados', `${params.nombre} · ${targetLoc}`, 'success');
       return true;
     },
-    [db, business, notify]
+    [storageLocations, db, business, notify]
   );
 
   const handleSaveEditedEntrada = useCallback(
@@ -1756,6 +1897,7 @@ export default function App() {
       mode: 'merma' | 'conteo';
       qtyOrStock: number;
       motivo: string;
+      ubicacion?: string;
     }): Promise<boolean> => {
       if (!params.motivo.trim()) {
         notify('Motivo requerido', 'Indica el motivo del ajuste o merma.', 'warning');
@@ -1786,8 +1928,24 @@ export default function App() {
                   ? Math.max(0, currentStock - lossQty)
                   : Math.max(0, params.qtyOrStock);
 
+              const nextLocMap =
+                lossQty > 0
+                  ? computeLocationDeductionMap(
+                      params.product,
+                      lossQty,
+                      storageLocations,
+                      params.ubicacion
+                    )
+                  : computeLocationRestoreMap(
+                      params.product,
+                      Math.abs(lossQty),
+                      storageLocations,
+                      params.ubicacion
+                    );
+
               batch.update(doc(db, getColName('productos', business), params.product.id), {
                 stockTotal: nextStock,
+                ...(nextLocMap ? { stockByLocation: nextLocMap } : {}),
               });
 
               let totalCostLoss = 0;
@@ -1816,6 +1974,7 @@ export default function App() {
                 cantidadPerdida: lossQty,
                 costoTotalPerdida: totalCostLoss,
                 fecha: new Date().toISOString(),
+                ...(params.ubicacion ? { ubicacion: params.ubicacion } : {}),
                 ...(loteDeductions ? { loteDeductions } : {}),
               });
 
@@ -1833,7 +1992,7 @@ export default function App() {
         );
       });
     },
-    [requirePin, db, business, entradas, notify]
+    [requirePin, db, business, storageLocations, entradas, notify]
   );
 
   // Expenses CRUD (with Insumos + optional PIN guard)
@@ -1947,24 +2106,27 @@ export default function App() {
     [customers, abonoCustomerId]
   );
 
-  const handleOpenAbono = useCallback(
-    (customerId: string) => {
-      const cust = customers.find((c) => c.id === customerId);
-      const debt = cust ? Number(cust.deuda ?? cust.deudaTotal ?? 0) : 0;
-      setAbonoCustomerId(customerId);
-      setAbonoAmount(debt > 0 ? String(debt) : '');
-    },
-    [customers]
-  );
+  const handleOpenAbono = useCallback((customerId: string) => {
+    setAbonoCustomerId(customerId);
+  }, []);
 
   const handleConfirmAbono = useCallback(
-    async (e: React.FormEvent) => {
-      e.preventDefault();
-      if (!abonoCustomerObj || abonoBusy) return;
-      const amount = parseFloat(abonoAmount);
-      const currentDebt = Number(abonoCustomerObj.deuda ?? abonoCustomerObj.deudaTotal ?? 0);
-      if (!amount || amount <= 0) return;
+    async (params: {
+      amount: number;
+      paymentMethod: AbonoPaymentMethod;
+    }): Promise<AbonoReceiptInfo | null> => {
+      if (!abonoCustomerObj || abonoBusy) return null;
+      const amount = params.amount;
+      const currentDebt = Math.max(
+        0,
+        Number(abonoCustomerObj.deuda ?? abonoCustomerObj.deudaTotal ?? 0)
+      );
+      if (!amount || amount <= 0) return null;
       const effective = Math.min(amount, currentDebt > 0 ? currentDebt : amount);
+      const nextDebt = Math.max(0, currentDebt - effective);
+      const nowIso = new Date().toISOString();
+      const methodLabel =
+        params.paymentMethod === 'Transferencia' ? 'SPEI' : params.paymentMethod;
 
       setAbonoBusy(true);
       try {
@@ -1990,29 +2152,41 @@ export default function App() {
         }
 
         batch.update(doc(db, getColName('clientes', business), abonoCustomerObj.id), {
-          deuda: Math.max(0, currentDebt - effective),
+          deuda: nextDebt,
         });
 
         const movRef = doc(collection(db, getColName('movimientos_caja', business)));
         batch.set(movRef, {
           tipo: 'Ingreso',
-          concepto: `Abono: ${abonoCustomerObj.nombre}`,
+          concepto: `Abono (${methodLabel}): ${abonoCustomerObj.nombre}`,
           monto: effective,
-          fecha: new Date().toISOString(),
+          metodo: params.paymentMethod,
+          fecha: nowIso,
         });
 
         await commitBatchOfflineSafe(
           batch,
           `Abono de ${abonoCustomerObj.nombre} esperando conexión.`
         );
-        setAbonoCustomerId(null);
-        setAbonoAmount('');
-        notify('Abono aplicado', `${abonoCustomerObj.nombre} · ${formatCurrency(effective)}`, 'success');
+        notify(
+          'Abono aplicado',
+          `${abonoCustomerObj.nombre} · ${formatCurrency(effective)} (${methodLabel})`,
+          'success'
+        );
+        return {
+          customerName: abonoCustomerObj.nombre,
+          customerPhone: abonoCustomerObj.telefono,
+          paymentMethod: params.paymentMethod,
+          amountPaid: effective,
+          previousDebt: currentDebt,
+          newDebt: nextDebt,
+          fecha: nowIso,
+        };
       } finally {
         setAbonoBusy(false);
       }
     },
-    [abonoCustomerObj, abonoBusy, abonoAmount, sales, db, business, commitBatchOfflineSafe, notify]
+    [abonoCustomerObj, abonoBusy, sales, db, business, commitBatchOfflineSafe, notify]
   );
 
   // Caja Chica Movement
@@ -2134,6 +2308,8 @@ export default function App() {
     if (!activePinHash) {
       pendingPinActionRef.current = async (newHash?: string) => {
         if (!newHash) return;
+        lastBarActivityRef.current = Date.now();
+        setBarSessionUnlocked(true);
         await handleSaveDrinksSecurityConfig({
           ...drinksSecurity,
           pinHash: newHash,
@@ -2142,7 +2318,7 @@ export default function App() {
         });
         notify(
           'Nexus Bar protegido',
-          'Otros celulares abrirán en Nexus POS y pedirán NIP para entrar al Bar.',
+          'Se pedirá NIP al abrir Nexus Bar y tras 20 min de inactividad.',
           'success'
         );
       };
@@ -2155,6 +2331,8 @@ export default function App() {
       return;
     }
 
+    lastBarActivityRef.current = Date.now();
+    setBarSessionUnlocked(true);
     void handleSaveDrinksSecurityConfig({
       ...drinksSecurity,
       pinHash: activePinHash,
@@ -2163,11 +2341,66 @@ export default function App() {
     }).then(() => {
       notify(
         'Nexus Bar protegido',
-        'Otros celulares abrirán en Nexus POS y pedirán NIP para entrar al Bar.',
+        'Se pedirá NIP al abrir Nexus Bar y tras 20 min de inactividad.',
         'success'
       );
     });
   }, [drinksSecurity, securityConfig.pinHash, handleSaveDrinksSecurityConfig, notify]);
+
+  const handleSaveLocations = useCallback(
+    async (nextLocations: string[]) => {
+      await handleSaveSecurityConfig({
+        ...securityConfig,
+        storageLocations: nextLocations,
+      });
+    },
+    [securityConfig, handleSaveSecurityConfig]
+  );
+
+  const handleTransferStock = useCallback(
+    async (params: {
+      product: Product;
+      fromLocation: string;
+      toLocation: string;
+      qty: number;
+    }): Promise<boolean> => {
+      if (params.qty <= 0 || params.fromLocation === params.toLocation) return false;
+
+      const nextMap: Record<string, number> = {};
+      Object.entries(params.product.stockByLocation || {}).forEach(([k, v]) => {
+        const val = Math.max(0, Number(v || 0));
+        if (val > 0) nextMap[k] = val;
+      });
+
+      if (params.fromLocation !== UNASSIGNED_LOC_KEY) {
+        const avail = Math.max(0, Number(nextMap[params.fromLocation] || 0));
+        if (params.qty > avail) {
+          notify('Stock insuficiente', `Solo hay ${avail} pzs en ${params.fromLocation}.`, 'warning');
+          return false;
+        }
+        const left = avail - params.qty;
+        if (left > 0) nextMap[params.fromLocation] = left;
+        else delete nextMap[params.fromLocation];
+      }
+
+      nextMap[params.toLocation] =
+        Math.max(0, Number(nextMap[params.toLocation] || 0)) + params.qty;
+
+      await updateDoc(doc(db, getColName('productos', business), params.product.id), {
+        stockByLocation: nextMap,
+      });
+
+      const originLabel =
+        params.fromLocation === UNASSIGNED_LOC_KEY ? 'Sin ubicar' : params.fromLocation;
+      notify(
+        'Traspaso aplicado',
+        `${params.qty}x ${params.product.nombre}: ${originLabel} -> ${params.toLocation}`,
+        'success'
+      );
+      return true;
+    },
+    [db, business, notify]
+  );
 
   // QR Menu URL Save
 
@@ -2532,10 +2765,10 @@ export default function App() {
   );
 
   return (
-    <div className="nexus-shell flex h-[100dvh] w-screen flex-col overflow-hidden text-slate-100 select-none">
+    <div className="nexus-shell nexus-app-viewport flex w-screen flex-col overflow-hidden text-slate-100 select-none">
       {/* HEADER */}
-      <header className="z-30 flex h-14 shrink-0 items-center justify-between gap-1.5 border-b border-white/[0.06] bg-slate-900/80 px-2.5 backdrop-blur-xl shadow-[0_4px_24px_-8px_rgba(0,0,0,0.7)] sm:gap-2 sm:px-5">
-        <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
+      <header className="z-30 flex h-14 shrink-0 items-center justify-between gap-1 border-b border-white/[0.06] bg-slate-900/80 px-2 backdrop-blur-xl shadow-[0_4px_24px_-8px_rgba(0,0,0,0.7)] sm:gap-2 sm:px-5">
+        <div className="flex min-w-0 items-center gap-1 sm:gap-3">
           <button
             type="button"
             onClick={() => setSidebarOpen(true)}
@@ -2549,7 +2782,7 @@ export default function App() {
             value={business}
             onChange={(e) => handleChangeBusiness(e.target.value as BusinessId)}
             aria-label="Seleccionar sucursal"
-            className="h-9 max-w-[110px] truncate rounded-xl border border-indigo-400/30 bg-slate-950/90 px-2 text-xs font-bold text-indigo-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] focus:border-indigo-400 focus:outline-none sm:h-10 sm:max-w-none sm:px-2.5 sm:text-sm"
+            className="h-9 max-w-[92px] truncate rounded-xl border border-indigo-400/30 bg-slate-950/90 px-1.5 text-xs font-bold text-indigo-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] focus:border-indigo-400 focus:outline-none sm:h-10 sm:max-w-none sm:px-2.5 sm:text-sm"
           >
             <option value="drinks">Nexus Bar</option>
             <option value="comercial">Nexus POS</option>
@@ -2599,6 +2832,19 @@ export default function App() {
               </>
             )}
           </button>
+
+          {business === 'drinks' && isBarPinConfigured && barSessionUnlocked && (
+            <button
+              type="button"
+              onClick={() => setBarSessionUnlocked(false)}
+              aria-label="Bloquear Nexus Bar ahora"
+              title="Bloquear Nexus Bar ahora"
+              className="flex h-9 w-9 items-center justify-center gap-1 rounded-xl border border-cyan-500/30 bg-cyan-500/10 text-xs font-bold text-cyan-300 transition-colors hover:bg-cyan-500/20 sm:h-10 sm:w-auto sm:px-2.5"
+            >
+              <Lock className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden md:inline">Bloquear</span>
+            </button>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1 sm:gap-2">
@@ -2630,7 +2876,7 @@ export default function App() {
             onClick={() => handleNavigate('home')}
             aria-label="Inicio"
             title="Inicio"
-            className={`flex h-9 w-9 items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition-all lg:hidden sm:h-10 sm:w-auto sm:px-2.5 ${
+            className={`flex h-9 w-8 items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition-all lg:hidden sm:h-10 sm:w-auto sm:px-2.5 ${
               activeTab === 'home'
                 ? 'btn-premium-indigo text-white'
                 : 'border border-white/[0.06] bg-slate-800/70 text-slate-300 hover:bg-slate-700/80'
@@ -2642,10 +2888,30 @@ export default function App() {
 
           <button
             type="button"
+            onClick={() => handleNavigate('clientes', { customerFilter: 'fiados' })}
+            aria-label="Clientes y Fiados"
+            title="Clientes y Fiados (cobrar cuentas)"
+            className={`relative flex h-9 w-8 items-center justify-center gap-1.5 rounded-xl border text-xs font-bold transition-all whitespace-nowrap sm:h-10 sm:w-auto sm:px-2.5 ${
+              activeTab === 'clientes'
+                ? 'border-amber-400 bg-amber-600 text-white'
+                : 'border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
+            }`}
+          >
+            <Users className="h-4 w-4" />
+            <span className="hidden sm:inline">Clientes</span>
+            {debtorsCount > 0 && (
+              <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-bold text-white sm:static sm:h-5 sm:min-w-[20px] sm:text-[10px]">
+                {debtorsCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={() => handleNavigate('venta')}
             aria-label="Venta rápida"
             title="Venta rápida"
-            className={`flex h-9 w-9 items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap sm:h-10 sm:w-auto sm:px-3 ${
+            className={`flex h-9 w-8 items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap sm:h-10 sm:w-auto sm:px-3 ${
               activeTab === 'venta'
                 ? 'btn-premium-emerald text-white'
                 : 'btn-premium-indigo text-white'
@@ -2660,7 +2926,7 @@ export default function App() {
             onClick={() => setTransferOpen(true)}
             aria-label="Datos SPEI"
             title="Datos SPEI"
-            className="flex h-9 w-9 items-center justify-center gap-1.5 rounded-xl border border-cyan-400/30 bg-cyan-500/10 text-xs font-bold text-cyan-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:bg-cyan-500/20 whitespace-nowrap sm:h-10 sm:w-auto sm:px-2.5"
+            className="flex h-9 w-8 items-center justify-center gap-1.5 rounded-xl border border-cyan-400/30 bg-cyan-500/10 text-xs font-bold text-cyan-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:bg-cyan-500/20 whitespace-nowrap sm:h-10 sm:w-auto sm:px-2.5"
           >
             <Landmark className="h-4 w-4" />
             <span className="hidden sm:inline">SPEI</span>
@@ -2762,6 +3028,8 @@ export default function App() {
                 setCheckoutOpen(true);
               }}
               onVoiceError={(msg) => notify('Búsqueda por voz', msg, 'warning')}
+              onPayCustomerDebt={handleOpenAbono}
+              onOpenCustomerAccount={(cid) => setConsolidatedCustomerId(cid)}
             />
           )}
 
@@ -2802,10 +3070,15 @@ export default function App() {
               onToggleLowStockFilter={setLowStockFilter}
               products={products}
               categories={categories}
+              storageLocations={storageLocations}
               entradas={entradas}
               mermas={mermas}
               expenses={expenses}
               onOpenManageCategories={() => setManageCatsOpen(true)}
+              onOpenManageLocations={() => setManageLocationsOpen(true)}
+              onOpenTransferStock={(prod) =>
+                setTransferStockModalState({ open: true, product: prod || null })
+              }
               onOpenProductModal={(pid) => setProductModalState({ open: true, productId: pid })}
               onSaveLoteExisting={handleSaveLoteExisting}
               onSaveLoteNewProduct={handleSaveLoteNewProduct}
@@ -2981,6 +3254,22 @@ export default function App() {
         onDelete={handleDeleteCategory}
       />
 
+      <ManageLocationsModal
+        open={manageLocationsOpen}
+        locations={storageLocations}
+        onClose={() => setManageLocationsOpen(false)}
+        onSaveLocations={handleSaveLocations}
+      />
+
+      <TransferStockModal
+        open={transferStockModalState.open}
+        initialProduct={transferStockModalState.product}
+        products={products}
+        locations={storageLocations}
+        onClose={() => setTransferStockModalState({ open: false, product: null })}
+        onTransfer={handleTransferStock}
+      />
+
       <ExpenseModal
         open={expenseModalState.open}
         editingExpense={expenseModalState.expense}
@@ -3124,84 +3413,25 @@ export default function App() {
         }}
       />
 
-      {/* Abono / Debt Payment Modal */}
-      {abonoCustomerObj && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-          <form
-            onSubmit={handleConfirmAbono}
-            className="w-full max-w-sm space-y-4 rounded-3xl border border-slate-800 bg-slate-900 p-6"
-          >
-            <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-              <div>
-                <h3 className="font-display text-sm font-bold text-emerald-400">
-                  Registrar Abono
-                </h3>
-                <p className="text-xs font-semibold text-white">{abonoCustomerObj.nombre}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setAbonoCustomerId(null)}
-                className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
+      <BarLockOverlay
+        open={shouldShowBarLockGate}
+        expectedHash={drinksSecurity.pinHash}
+        sessionMinutes={20}
+        onUnlock={() => {
+          lastBarActivityRef.current = Date.now();
+          setBarSessionUnlocked(true);
+        }}
+        onSwitchToPos={() => applyBusinessSwitch('comercial')}
+      />
 
-            <div className="flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-950 p-3.5 text-xs">
-              <span className="text-slate-400">Adeudo actual</span>
-              <span className="font-mono text-base font-bold text-rose-400 tabular-nums">
-                {formatCurrency(
-                  Number(abonoCustomerObj.deuda ?? abonoCustomerObj.deudaTotal ?? 0)
-                )}
-              </span>
-            </div>
-
-            <div>
-              <div className="mb-1 flex items-center justify-between">
-                <label className="text-xs text-slate-400">Monto del abono ($)</label>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setAbonoAmount(
-                      String(Number(abonoCustomerObj.deuda ?? abonoCustomerObj.deudaTotal ?? 0))
-                    )
-                  }
-                  className="text-xs font-bold text-emerald-400 hover:underline"
-                >
-                  Liquidar todo
-                </button>
-              </div>
-              <input
-                type="number"
-                step="0.01"
-                min="0.01"
-                value={abonoAmount}
-                onChange={(e) => setAbonoAmount(e.target.value)}
-                required
-                autoFocus
-                className="h-12 w-full rounded-2xl border border-slate-800 bg-slate-950 px-3 font-mono text-lg font-bold text-emerald-400 focus:border-emerald-500 focus:outline-none"
-              />
-            </div>
-
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setAbonoCustomerId(null)}
-                className="min-h-[44px] flex-1 rounded-2xl bg-slate-800 text-xs font-bold text-slate-300"
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                disabled={abonoBusy}
-                className="min-h-[44px] flex-1 rounded-2xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
-              >
-                {abonoBusy ? 'Aplicando...' : 'Aplicar Abono'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+      {/* Abono / Debt Payment Modal with Method & WhatsApp Receipt */}
+      <AbonoModal
+        customer={abonoCustomerObj}
+        business={business}
+        busy={abonoBusy}
+        onClose={() => setAbonoCustomerId(null)}
+        onConfirm={handleConfirmAbono}
+      />
 
       {/* Custom In-App Confirmation Modal */}
       {confirmState.open && (
@@ -3243,12 +3473,14 @@ export default function App() {
         </div>
       )}
 
-      {/* Toast Stack */}
-      <div className="pointer-events-none fixed right-3 top-16 z-[100] flex max-w-xs flex-col gap-2">
+      {/* Toast Stack (placed at bottom so it never covers search bar or top controls) */}
+      <div className="pointer-events-none fixed bottom-20 left-3 right-3 z-[100] mx-auto flex max-w-sm flex-col gap-1.5 sm:bottom-5 sm:left-auto sm:right-4 sm:mx-0 sm:max-w-xs">
         {toasts.map((t) => (
-          <div
+          <button
             key={t.id}
-            className={`pointer-events-auto flex items-start gap-2.5 rounded-2xl border bg-slate-900/95 p-3 shadow-2xl backdrop-blur-md ${
+            type="button"
+            onClick={() => dismissToast(t.id)}
+            className={`pointer-events-auto flex w-full items-start gap-2.5 rounded-2xl border bg-slate-900/95 px-3 py-2.5 text-left shadow-2xl backdrop-blur-md transition-opacity hover:opacity-90 ${
               t.type === 'success'
                 ? 'border-emerald-500/40'
                 : t.type === 'error'
@@ -3268,11 +3500,11 @@ export default function App() {
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
             )}
             {t.type === 'info' && <Info className="mt-0.5 h-4 w-4 shrink-0 text-indigo-400" />}
-            <div className="min-w-0 text-xs">
+            <div className="min-w-0 flex-1 text-xs">
               <p className="font-bold text-white">{t.title}</p>
-              <p className="text-slate-300">{t.message}</p>
+              <p className="truncate text-slate-300">{t.message}</p>
             </div>
-          </div>
+          </button>
         ))}
       </div>
       <PrintableReceipt

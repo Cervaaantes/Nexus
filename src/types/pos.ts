@@ -17,7 +17,12 @@ export type ThemeMode = 'dark' | 'light';
 export type StylePreset = 'nexus' | 'esmeralda' | 'ambar' | 'rubi';
 export type ConfigSubTab = 'apariencia' | 'negocio' | 'datos';
 
-export type PaymentMethod = 'Efectivo' | 'Tarjeta' | 'Transferencia' | 'Crédito';
+export type PaymentMethod = 'Efectivo' | 'Tarjeta' | 'Transferencia' | 'Crédito' | 'Mixto';
+
+export interface PaymentSplit {
+  method: 'Efectivo' | 'Tarjeta' | 'Transferencia';
+  amount: number;
+}
 
 export type ExpenseCategory =
   | 'Insumos'
@@ -48,6 +53,7 @@ export interface SecurityConfig {
   pinHash: string;
   pinEnabled: boolean;
   lockBarAccess?: boolean;
+  storageLocations?: string[];
   protectedActions: Record<ProtectedAction, boolean>;
   qrMenuUrl?: string;
   customLogo?: string;
@@ -75,6 +81,7 @@ export interface Product {
   costo?: number;
   stockTotal: number;
   stockMinimo?: number;
+  stockByLocation?: Record<string, number>;
   isUnlimited?: boolean | string;
   isPrepared?: boolean | string;
   isCombo?: boolean;
@@ -132,6 +139,7 @@ export interface Sale {
   pendiente: number;
   montoRecibido?: number;
   cambio?: number;
+  paymentSplits?: PaymentSplit[];
   items: SaleItem[];
   syncPending?: boolean;
 }
@@ -145,6 +153,7 @@ export interface Entrada {
   costoUnitario: number;
   costo?: number;
   inversionTotal: number;
+  ubicacion?: string;
   fecha: string;
 }
 
@@ -156,6 +165,7 @@ export interface Merma {
   tipoAjuste?: 'merma' | 'conteo';
   cantidadPerdida: number;
   costoTotalPerdida: number;
+  ubicacion?: string;
   fecha: string;
   loteDeductions?: LoteDeduction[];
 }
@@ -173,6 +183,7 @@ export interface CajaMovimiento {
   tipo: 'Ingreso' | 'Retiro';
   concepto: string;
   monto: number;
+  metodo?: 'Efectivo' | 'Tarjeta' | 'Transferencia';
   fecha: string;
 }
 

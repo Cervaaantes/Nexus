@@ -398,6 +398,20 @@ export const SaleDetailModal: React.FC<{
               </span>
             </div>
           )}
+          {sale.paymentSplits && sale.paymentSplits.length > 0 && (
+            <div className="space-y-1 border-t border-slate-800/80 pt-1.5">
+              {sale.paymentSplits.map((sp, i) => (
+                <div key={i} className="flex justify-between text-[11px]">
+                  <span className="text-slate-400">
+                    Pago {sp.method === 'Transferencia' ? 'SPEI' : sp.method}
+                  </span>
+                  <span className="font-mono font-semibold text-indigo-300 tabular-nums">
+                    {formatCurrency(sp.amount)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="flex justify-between border-t border-slate-800 pt-1.5 font-bold">
             <span className="text-slate-300">Total</span>
             <span className="font-mono text-sm text-emerald-400 tabular-nums">

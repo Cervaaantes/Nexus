@@ -97,6 +97,16 @@ export const PrintableReceipt: React.FC<PrintableReceiptProps> = ({
           <span>TOTAL</span>
           <span>{formatCurrency(sale.total)}</span>
         </div>
+        {sale.paymentSplits && sale.paymentSplits.length > 0 && (
+          <div className="space-y-0.5 pt-0.5">
+            {sale.paymentSplits.map((sp, i) => (
+              <div key={i} className="flex justify-between text-[10px]">
+                <span>{sp.method === 'Transferencia' ? 'SPEI' : sp.method}</span>
+                <span>{formatCurrency(sp.amount)}</span>
+              </div>
+            ))}
+          </div>
+        )}
         {sale.metodo === 'Efectivo' && (sale.montoRecibido || 0) > 0 && (
           <>
             <div className="flex justify-between text-[10px]">

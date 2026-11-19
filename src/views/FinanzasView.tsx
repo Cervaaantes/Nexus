@@ -223,8 +223,14 @@ export const FinanzasView: React.FC<FinanzasViewProps> = ({
       if (!inRange(s.fecha)) return;
       tV += s.total || 0;
       tCount += 1;
-      const mKey = String(s.metodo || 'Efectivo');
-      byMethod[mKey] = (byMethod[mKey] || 0) + (s.total || 0);
+      if (s.paymentSplits && s.paymentSplits.length > 0) {
+        s.paymentSplits.forEach((sp) => {
+          byMethod[sp.method] = (byMethod[sp.method] || 0) + (sp.amount || 0);
+        });
+      } else {
+        const mKey = String(s.metodo || 'Efectivo');
+        byMethod[mKey] = (byMethod[mKey] || 0) + (s.total || 0);
+      }
       (s.items || []).forEach((it) => {
         const q = it.qty || 1;
         const pr = it.price || 0;

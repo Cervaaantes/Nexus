@@ -97,6 +97,23 @@ export const PostCheckoutModal: React.FC<PostCheckoutModalProps> = ({
               </span>
             </div>
           )}
+          {sale.paymentSplits && sale.paymentSplits.length > 0 && (
+            <div className="space-y-1 border-t border-slate-800/80 pt-1.5">
+              <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                Desglose de pago
+              </span>
+              {sale.paymentSplits.map((sp, i) => (
+                <div key={i} className="flex justify-between text-[11px]">
+                  <span className="text-slate-300">
+                    {sp.method === 'Transferencia' ? 'SPEI' : sp.method}
+                  </span>
+                  <span className="font-mono font-semibold text-indigo-300 tabular-nums">
+                    {formatCurrency(sp.amount)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="flex justify-between border-t border-slate-800 pt-2">
             <span className="text-slate-400">Total</span>
             <span className="font-mono text-lg font-bold text-emerald-400 tabular-nums">

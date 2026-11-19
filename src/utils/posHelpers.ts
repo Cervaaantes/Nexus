@@ -160,6 +160,117 @@ export async function sha256Hex(value: string): Promise<string> {
   return `fb_${(h1 >>> 0).toString(16).padStart(8, '0')}`;
 }
 
+export function getDefaultStorageLocations(business: BusinessId): string[] {
+  return business === 'drinks'
+    ? ['Refri / Barra', 'Mi Casa', 'Casa de mi Papá']
+    : ['Mostrador / Tienda', 'Mi Casa', 'Bodega'];
+}
+
+export function getStorageLocations(
+  business: BusinessId,
+  securityConfig?: Partial<SecurityConfig> | null
+): string[] {
+  const custom = securityConfig?.storageLocations;
+  if (Array.isArray(custom) && custom.length > 0) {
+    const cleaned = custom.map((s) => s.trim()).filter(Boolean);
+    if (cleaned.length > 0) return Array.from(new Set(cleaned));
+  }
+  return getDefaultStorageLocations(business);
+}
+
+export function getProductLocationBreakdown(
+  product: Partial<Product> | undefined,
+  locations: string[]
+): {
+  byLocation: Record<string, number>;
+  assignedTotal: number;
+  unassigned: number;
+  hasAnyLocationData: boolean;
+} {
+  const stockTotal = Math.max(0, Number(product?.stockTotal || 0));
+  const rawMap = product?.stockByLocation || {};
+  const byLocation: Record<string, number> = {};
+  let assignedTotal = 0;
+
+  locations.forEach((loc) => {
+    const qty = Math.max(0, Number(rawMap[loc] || 0));
+    byLocation[loc] = qty;
+    assignedTotal += qty;
+  });
+
+  // Preserve any extra location key stored on product that might have been renamed/removed
+  Object.entries(rawMap).forEach(([k, val]) => {
+    if (!(k in byLocation)) {
+      const qty = Math.max(0, Number(val || 0));
+      if (qty > 0) {
+        byLocation[k] = qty;
+        assignedTotal += qty;
+      }
+    }
+  });
+
+  const hasAnyLocationData = Object.keys(rawMap).length > 0;
+  const unassigned = Math.max(0, stockTotal - assignedTotal);
+  return { byLocation, assignedTotal, unassigned, hasAnyLocationData };
+}
+
+export function computeLocationDeductionMap(
+  product: Partial<Product> | undefined,
+  qtyToDeduct: number,
+  locations: string[],
+  preferredLocation?: string
+): Record<string, number> | null {
+  if (!product?.stockByLocation || Object.keys(product.stockByLocation).length === 0) {
+    return null;
+  }
+  const next: Record<string, number> = {};
+  Object.entries(product.stockByLocation).forEach(([k, v]) => {
+    const val = Math.max(0, Number(v || 0));
+    if (val > 0) next[k] = val;
+  });
+
+  const orderedKeys = Array.from(
+    new Set([
+      ...(preferredLocation ? [preferredLocation] : []),
+      ...locations,
+      ...Object.keys(next),
+    ])
+  );
+
+  let remaining = Math.max(0, qtyToDeduct);
+  for (const loc of orderedKeys) {
+    if (remaining <= 0) break;
+    const avail = Math.max(0, Number(next[loc] || 0));
+    if (avail <= 0) continue;
+    const take = Math.min(avail, remaining);
+    const left = avail - take;
+    if (left > 0) next[loc] = left;
+    else delete next[loc];
+    remaining -= take;
+  }
+
+  return next;
+}
+
+export function computeLocationRestoreMap(
+  product: Partial<Product> | undefined,
+  qtyToRestore: number,
+  locations: string[],
+  preferredLocation?: string
+): Record<string, number> | null {
+  if (!product?.stockByLocation || Object.keys(product.stockByLocation).length === 0) {
+    return null;
+  }
+  const targetLoc = preferredLocation || locations[0] || 'Principal';
+  const next: Record<string, number> = {};
+  Object.entries(product.stockByLocation).forEach(([k, v]) => {
+    const val = Math.max(0, Number(v || 0));
+    if (val > 0) next[k] = val;
+  });
+  next[targetLoc] = Math.max(0, Number(next[targetLoc] || 0)) + Math.max(0, qtyToRestore);
+  return next;
+}
+
 export function getDefaultSecurityConfig(business: BusinessId): SecurityConfig {
   const defaultActions: Record<ProtectedAction, boolean> =
     business === 'drinks'
@@ -184,6 +295,7 @@ export function getDefaultSecurityConfig(business: BusinessId): SecurityConfig {
     pinHash: '',
     pinEnabled: false,
     lockBarAccess: false,
+    storageLocations: getDefaultStorageLocations(business),
     protectedActions: defaultActions,
   };
 }
@@ -388,7 +500,7 @@ export function buildSaleWhatsAppMessage(
     timeStyle: 'short',
   });
 
-  let msg = `🧾 *TICKET DE COMPRA - ${bizName}*\n`;
+  let msg = `*TICKET DE COMPRA · ${bizName.toUpperCase()}*\n`;
   if (options?.ticketSubtitle) {
     msg += `${options.ticketSubtitle}\n`;
   }
@@ -414,7 +526,14 @@ export function buildSaleWhatsAppMessage(
     msg += `Descuento: -${formatCurrency(sale.descuento || 0)}\n`;
   }
   msg += `*Total:* ${formatCurrency(sale.total)}\n`;
-  msg += `Método: ${sale.metodo}\n`;
+  if (sale.paymentSplits && sale.paymentSplits.length > 0) {
+    const splitSummary = sale.paymentSplits
+      .map((sp) => `${sp.method === 'Transferencia' ? 'SPEI' : sp.method}: ${formatCurrency(sp.amount)}`)
+      .join(' + ');
+    msg += `Pago mixto: ${splitSummary}\n`;
+  } else {
+    msg += `Método: ${sale.metodo}\n`;
+  }
   if (sale.metodo === 'Efectivo' && sale.montoRecibido && sale.montoRecibido > 0) {
     msg += `Pagó con: ${formatCurrency(sale.montoRecibido)}\n`;
     msg += `Cambio: ${formatCurrency(sale.cambio || 0)}\n`;
@@ -424,6 +543,41 @@ export function buildSaleWhatsAppMessage(
     msg += `*Saldo pendiente:* ${formatCurrency(sale.pendiente)}\n`;
   }
   msg += `\n${options?.ticketFooter?.trim() || '¡Gracias por tu preferencia!'}`;
+  return msg;
+}
+
+export function buildAbonoWhatsAppMessage(params: {
+  customerName: string;
+  business: BusinessId;
+  paymentMethod: 'Efectivo' | 'Tarjeta' | 'Transferencia';
+  amountPaid: number;
+  previousDebt: number;
+  newDebt: number;
+  fecha: string;
+}): string {
+  const bizName = getBusinessLabel(params.business);
+  const dt = new Date(params.fecha).toLocaleString('es-MX', {
+    dateStyle: 'short',
+    timeStyle: 'short',
+  });
+  const methodLabel =
+    params.paymentMethod === 'Transferencia' ? 'SPEI / Transferencia' : params.paymentMethod;
+  const divider = '------------------------';
+
+  let msg = `*COMPROBANTE DE ABONO · ${bizName.toUpperCase()}*\n`;
+  msg += `${divider}\n`;
+  msg += `Fecha: ${dt}\n`;
+  msg += `Cliente: *${params.customerName}*\n`;
+  msg += `Método: ${methodLabel}\n`;
+  msg += `${divider}\n`;
+  msg += `Saldo anterior: ${formatCurrency(params.previousDebt)}\n`;
+  msg += `*Abono recibido: ${formatCurrency(params.amountPaid)}*\n`;
+  if (params.newDebt <= 0.009) {
+    msg += `*Saldo restante: $0.00 (CUENTA LIQUIDADA)*\n`;
+  } else {
+    msg += `*Saldo pendiente actual: ${formatCurrency(params.newDebt)}*\n`;
+  }
+  msg += `\n¡Muchas gracias por tu pago!`;
   return msg;
 }
 
@@ -439,7 +593,7 @@ export function buildDebtWhatsAppMessage(
   const divider = '━━━━━━━━━━━━━━━━━━━━';
 
   if (isTopSummary || pendingSales.length === 0) {
-    let msg = `*RESUMEN DE COMPRAS · ${bizName.toUpperCase()}* 🧾\n`;
+    let msg = `*RESUMEN DE COMPRAS · ${bizName.toUpperCase()}*\n`;
     msg += `${divider}\n`;
     msg += `Estimado(a) *${customer.nombre}*,\n`;
     msg += `Agradecemos tu preferencia. Este es el detalle de tus compras recientes:\n\n`;
@@ -467,7 +621,7 @@ export function buildDebtWhatsAppMessage(
     return msg;
   }
 
-  let msg = `*ESTADO DE CUENTA · ${bizName.toUpperCase()}* 🧾\n`;
+  let msg = `*ESTADO DE CUENTA · ${bizName.toUpperCase()}*\n`;
   msg += `${divider}\n`;
   msg += `Estimado(a) *${customer.nombre}*,\n`;
   msg += `Te compartimos el resumen actualizado de tu cuenta:\n\n`;
@@ -502,7 +656,7 @@ export function buildDebtWhatsAppMessage(
 
   msg += `${divider}\n`;
   msg += `*Saldo total pendiente: ${formatCurrency(grandTotal)}*\n\n`;
-  msg += `🏦 *Datos para transferencia (SPEI)*\n`;
+  msg += `*Datos para transferencia (SPEI)*\n`;
   msg += `· Institución: ${bankInfo.bank}\n`;
   msg += `· Titular: ${bankInfo.owner}\n`;
   msg += `· CLABE: \`${bankInfo.clabe}\`\n`;
@@ -516,21 +670,80 @@ export function buildDebtWhatsAppMessage(
 
 export function openWhatsAppUrl(message: string, phone?: string | null): void {
   const clean = phone ? phone.replace(/\D/g, '') : '';
-  const url =
+  const query =
     clean.length >= 10
-      ? `https://api.whatsapp.com/send?phone=52${clean}&text=${encodeURIComponent(message)}`
-      : `https://api.whatsapp.com/send?text=${encodeURIComponent(message)}`;
-  const win = window.open(url, '_blank', 'noopener,noreferrer');
-  if (!win) {
-    window.location.href = url;
+      ? `phone=52${clean}&text=${encodeURIComponent(message)}`
+      : `text=${encodeURIComponent(message)}`;
+  const webUrl =
+    clean.length >= 10
+      ? `https://wa.me/52${clean}?text=${encodeURIComponent(message)}`
+      : `https://wa.me/?text=${encodeURIComponent(message)}`;
+
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  const isAndroid = /Android/i.test(ua);
+  const isIOS = /iPhone|iPad|iPod/i.test(ua);
+
+  if (isAndroid) {
+    // Android intent launches WhatsApp / WhatsApp Business directly without opening an api.whatsapp.com Custom Tab
+    const intentUrl = `intent://send?${query}#Intent;scheme=whatsapp;S.browser_fallback_url=${encodeURIComponent(webUrl)};end`;
+    const anchor = document.createElement('a');
+    anchor.href = intentUrl;
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    return;
   }
+
+  if (isIOS) {
+    let appOpened = false;
+    const cleanup = () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', markOpened);
+      window.removeEventListener('blur', markOpened);
+    };
+    const markOpened = () => {
+      appOpened = true;
+      cleanup();
+    };
+    const onVisibility = () => {
+      if (document.hidden) markOpened();
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', markOpened, { once: true });
+    window.addEventListener('blur', markOpened, { once: true });
+
+    const anchor = document.createElement('a');
+    anchor.href = `whatsapp://send?${query}`;
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+
+    setTimeout(() => {
+      cleanup();
+      if (!appOpened && !document.hidden) {
+        window.open(webUrl, '_blank', 'noopener,noreferrer');
+      }
+    }, 1100);
+    return;
+  }
+
+  window.open(webUrl, '_blank', 'noopener,noreferrer');
 }
 
 export function exportInventoryCSV(products: Product[], business: BusinessId): void {
   if (!products.length) return;
-  let csv = 'ID,Nombre,Categoría,Costo,Precio,Stock,Stock Mínimo,Ilimitado\n';
+  let csv = 'ID,Nombre,Categoría,Costo,Precio,Stock,Stock Mínimo,Ilimitado,Ubicaciones\n';
   products.forEach((p) => {
-    csv += `"${p.id}","${(p.nombre || '').replace(/"/g, '""')}","${p.categoria || ''}",${getCostPrice(p)},${getSalePrice(p)},${p.stockTotal || 0},${p.stockMinimo || 5},${isItemUnlimited(p) ? 'Si' : 'No'}\n`;
+    const locSummary = p.stockByLocation
+      ? Object.entries(p.stockByLocation)
+          .filter(([, q]) => Number(q || 0) > 0)
+          .map(([k, q]) => `${k}: ${q}`)
+          .join(' | ')
+      : '';
+    csv += `"${p.id}","${(p.nombre || '').replace(/"/g, '""')}","${p.categoria || ''}",${getCostPrice(p)},${getSalePrice(p)},${p.stockTotal || 0},${p.stockMinimo || 5},${isItemUnlimited(p) ? 'Si' : 'No'},"${locSummary.replace(/"/g, '""')}"\n`;
   });
   const link = document.createElement('a');
   link.href = URL.createObjectURL(new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' }));

@@ -1,8 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { Banknote, Check, CreditCard, Landmark, UserCheck, Wallet, X } from 'lucide-react';
-import type { BusinessId, Customer, PaymentMethod } from '../types/pos';
+import {
+  ArrowLeftRight,
+  Banknote,
+  Check,
+  CreditCard,
+  Landmark,
+  UserCheck,
+  Wallet,
+  X,
+} from 'lucide-react';
+import type { BusinessId, Customer, PaymentMethod, PaymentSplit } from '../types/pos';
 import { BANK_DATA, formatCurrency } from '../utils/posHelpers';
 import { CustomerPicker } from './CustomerPicker';
+
+type SplitMethodOption = 'Efectivo' | 'Transferencia' | 'Tarjeta';
 
 interface CheckoutModalProps {
   open: boolean;
@@ -23,6 +34,7 @@ interface CheckoutModalProps {
     abonoInicial: number;
     montoRecibido: number;
     cambio: number;
+    paymentSplits?: PaymentSplit[];
   }) => Promise<void>;
 }
 
@@ -53,6 +65,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [cashInput, setCashInput] = useState('');
   const [depositInput, setDepositInput] = useState('');
   const [editingCustomer, setEditingCustomer] = useState(false);
+  const [splitMethod1, setSplitMethod1] = useState<SplitMethodOption>('Efectivo');
+  const [splitMethod2, setSplitMethod2] = useState<SplitMethodOption>('Transferencia');
+  const [splitAmount1, setSplitAmount1] = useState('');
 
   // Automatic reset every time modal opens
   useEffect(() => {
@@ -61,8 +76,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       setCashInput('');
       setDepositInput('');
       setEditingCustomer(false);
+      setSplitMethod1('Efectivo');
+      setSplitMethod2('Transferencia');
+      setSplitAmount1(total > 0 ? String(Math.floor((total / 2) * 100) / 100) : '');
     }
-  }, [open, initialMethod]);
+  }, [open, initialMethod, total]);
 
   if (!open) return null;
 
@@ -76,6 +94,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const changeAmount = cashReceived > total ? cashReceived - total : 0;
   const initialDeposit = Math.min(total, Math.max(0, parseFloat(depositInput) || 0));
   const pendingAmount = Math.max(0, total - initialDeposit);
+
+  const parsedSplit1 = Math.min(total, Math.max(0, parseFloat(splitAmount1) || 0));
+  const parsedSplit2 = Math.max(0, Math.round((total - parsedSplit1) * 100) / 100);
+  const isSplitInvalid =
+    method === 'Mixto' &&
+    (splitMethod1 === splitMethod2 || parsedSplit1 <= 0 || parsedSplit2 <= 0);
 
   const isCreditBlocked = method === 'Crédito' && selectedCustomerId === 'General';
   const bankInfo = BANK_DATA[business];
@@ -99,7 +123,20 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
   // Explicit click-only confirmation (Enter key NEVER submits checkout)
   const handleConfirmClick = async () => {
-    if (isCreditBlocked || isSubmitting) return;
+    if (isCreditBlocked || isSplitInvalid || isSubmitting) return;
+    if (method === 'Mixto') {
+      await onConfirm({
+        method: 'Mixto',
+        abonoInicial: total,
+        montoRecibido: total,
+        cambio: 0,
+        paymentSplits: [
+          { method: splitMethod1, amount: parsedSplit1 },
+          { method: splitMethod2, amount: parsedSplit2 },
+        ],
+      });
+      return;
+    }
     await onConfirm({
       method,
       abonoInicial: method === 'Crédito' ? initialDeposit : total,
@@ -202,7 +239,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           </div>
         </div>
 
-        {/* 4 Payment Method Options revealed after pressing Cobrar */}
+        {/* 4 Payment Method Options + Mixed Split Toggle */}
         <div className="space-y-1.5">
           <span className="block text-xs font-medium text-slate-400">Método de pago</span>
           <div className="grid grid-cols-4 gap-2">
@@ -227,6 +264,20 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               );
             })}
           </div>
+          {total > 1 && (
+            <button
+              type="button"
+              onClick={() => setMethod((prev) => (prev === 'Mixto' ? 'Efectivo' : 'Mixto'))}
+              className={`flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-xl border text-xs font-bold transition-colors ${
+                method === 'Mixto'
+                  ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+                  : 'border-slate-800 bg-slate-950 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+              }`}
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5" />
+              <span>Dividir pago en 2 métodos (Mixto)</span>
+            </button>
+          )}
         </div>
 
         {/* Cash calculator */}
@@ -333,6 +384,69 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           </div>
         )}
 
+        {/* Mixed 2-method Split */}
+        {method === 'Mixto' && (
+          <div className="space-y-2.5 rounded-2xl border border-cyan-500/30 bg-slate-950 p-3.5 text-xs">
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">1er método</label>
+                <select
+                  value={splitMethod1}
+                  onChange={(e) => {
+                    const next = e.target.value as SplitMethodOption;
+                    setSplitMethod1(next);
+                    if (next === splitMethod2) {
+                      setSplitMethod2(next === 'Efectivo' ? 'Transferencia' : 'Efectivo');
+                    }
+                  }}
+                  className="h-10 w-full rounded-xl border border-slate-800 bg-slate-900 px-2.5 text-xs font-bold text-white focus:border-cyan-500 focus:outline-none"
+                >
+                  <option value="Efectivo">Efectivo</option>
+                  <option value="Transferencia">SPEI</option>
+                  <option value="Tarjeta">Tarjeta</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">Monto ($)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  max={total}
+                  value={splitAmount1}
+                  onChange={(e) => setSplitAmount1(e.target.value)}
+                  className="h-10 w-full rounded-xl border border-slate-800 bg-slate-900 px-2.5 text-right font-mono text-sm font-bold text-cyan-300 focus:border-cyan-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 items-center gap-2 border-t border-slate-800 pt-2">
+              <div>
+                <label className="mb-1 block text-[11px] text-slate-400">2do método (resto)</label>
+                <select
+                  value={splitMethod2}
+                  onChange={(e) => setSplitMethod2(e.target.value as SplitMethodOption)}
+                  className="h-10 w-full rounded-xl border border-slate-800 bg-slate-900 px-2.5 text-xs font-bold text-white focus:border-cyan-500 focus:outline-none"
+                >
+                  {(['Efectivo', 'Transferencia', 'Tarjeta'] as SplitMethodOption[])
+                    .filter((opt) => opt !== splitMethod1)
+                    .map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt === 'Transferencia' ? 'SPEI' : opt}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div className="text-right">
+                <span className="block text-[11px] text-slate-400">Restante</span>
+                <span className="font-mono text-base font-bold text-emerald-400 tabular-nums">
+                  {formatCurrency(parsedSplit2)}
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+
         <div className="flex gap-2.5 pt-1">
           <button
             type="button"
@@ -343,7 +457,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           </button>
           <button
             type="button"
-            disabled={isSubmitting || isCreditBlocked}
+            disabled={isSubmitting || isCreditBlocked || isSplitInvalid}
             onClick={() => void handleConfirmClick()}
             className="btn-premium-emerald flex min-h-[46px] flex-[2] items-center justify-center gap-2 rounded-2xl text-sm font-bold text-white transition-all disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none"
           >

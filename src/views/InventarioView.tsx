@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   Download,
   Infinity as InfinityIcon,
+  MapPin,
   Pencil,
   Plus,
   Tags,
@@ -25,6 +27,7 @@ import {
   getEarliestDate,
   getEffectiveStock,
   getLocalDateKey,
+  getProductLocationBreakdown,
   getSalePrice,
   isItemCombo,
   isItemPrepared,
@@ -43,15 +46,19 @@ interface InventarioViewProps {
   onToggleLowStockFilter: (v: boolean) => void;
   products: Product[];
   categories: string[];
+  storageLocations: string[];
   entradas: Entrada[];
   mermas: Merma[];
   expenses: Expense[];
   onOpenManageCategories: () => void;
+  onOpenManageLocations: () => void;
+  onOpenTransferStock: (product?: Product) => void;
   onOpenProductModal: (productId?: string) => void;
   onSaveLoteExisting: (params: {
     productId: string;
     qty: number;
     cost: number;
+    ubicacion: string;
   }) => Promise<boolean>;
   onSaveLoteNewProduct: (params: {
     nombre: string;
@@ -64,6 +71,7 @@ interface InventarioViewProps {
     isUnlimited: boolean;
     isPrepared: boolean;
     allowedOptionIds: string[];
+    ubicacion: string;
   }) => Promise<boolean>;
   onOpenEditEntrada: (entrada: Entrada) => void;
   onSaveMerma: (params: {
@@ -71,6 +79,7 @@ interface InventarioViewProps {
     mode: 'merma' | 'conteo';
     qtyOrStock: number;
     motivo: string;
+    ubicacion?: string;
   }) => Promise<boolean>;
   onOpenExpenseModal: (expense?: Expense) => void;
   onDeleteExpense: (expense: Expense) => void;
@@ -86,10 +95,13 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
   onToggleLowStockFilter,
   products,
   categories,
+  storageLocations,
   entradas,
   mermas,
   expenses,
   onOpenManageCategories,
+  onOpenManageLocations,
+  onOpenTransferStock,
   onOpenProductModal,
   onSaveLoteExisting,
   onSaveLoteNewProduct,
@@ -101,12 +113,14 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
   // Productos tab filters
   const [prodSearch, setProdSearch] = useState('');
   const [prodCatFilter, setProdCatFilter] = useState('Todas');
+  const [prodLocFilter, setProdLocFilter] = useState('Todas');
 
   // Entradas form & filters
   const [isNewProdMode, setIsNewProdMode] = useState(false);
   const [loteProduct, setLoteProduct] = useState<Product | null>(null);
   const [loteQty, setLoteQty] = useState('');
   const [loteCost, setLoteCost] = useState('');
+  const [loteLocation, setLoteLocation] = useState(storageLocations[0] || '');
   const [newName, setNewName] = useState('');
   const [newBarcode, setNewBarcode] = useState('');
   const [newCat, setNewCat] = useState(categories[0] || 'General');
@@ -129,6 +143,7 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
   const [mermaMode, setMermaMode] = useState<'merma' | 'conteo'>('merma');
   const [mermaQtyInput, setMermaQtyInput] = useState('');
   const [mermaReason, setMermaReason] = useState('');
+  const [mermaLocation, setMermaLocation] = useState(storageLocations[0] || '');
   const [savingMerma, setSavingMerma] = useState(false);
 
   const [mermasSearch, setMermasSearch] = useState('');
@@ -140,6 +155,28 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
   const [gastosCatFilter, setGastosCatFilter] = useState('Todas');
   const [gastosMonth, setGastosMonth] = useState(() => new Date());
   const [gastosDate, setGastosDate] = useState('');
+
+  // Location Stock Totals across physical products
+  const locationTotals = useMemo(() => {
+    const counts: Record<string, number> = {};
+    storageLocations.forEach((loc) => {
+      counts[loc] = 0;
+    });
+    let unassignedTotal = 0;
+    let totalPieces = 0;
+
+    products.forEach((p) => {
+      if (p.isRecipe || isItemCombo(p) || isItemUnlimited(p)) return;
+      totalPieces += Math.max(0, Number(p.stockTotal || 0));
+      const bd = getProductLocationBreakdown(p, storageLocations);
+      storageLocations.forEach((loc) => {
+        counts[loc] = (counts[loc] || 0) + (bd.byLocation[loc] || 0);
+      });
+      unassignedTotal += bd.unassigned;
+    });
+
+    return { counts, unassignedTotal, totalPieces };
+  }, [products, storageLocations]);
 
   // Filtered Productos
   const filteredProducts = useMemo(() => {
@@ -157,10 +194,23 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
           !isItemUnlimited(p) &&
           Number(p.stockTotal || 0) <= Number(p.stockMinimo || 5);
         const matchLow = !lowStockFilter || isLow;
-        return matchSearch && matchCat && matchLow;
+
+        let matchLoc = true;
+        if (prodLocFilter !== 'Todas') {
+          if (p.isRecipe || isItemCombo(p) || isItemUnlimited(p)) {
+            matchLoc = false;
+          } else {
+            const bd = getProductLocationBreakdown(p, storageLocations);
+            matchLoc =
+              prodLocFilter === '__unassigned__'
+                ? bd.unassigned > 0
+                : (bd.byLocation[prodLocFilter] || 0) > 0;
+          }
+        }
+        return matchSearch && matchCat && matchLow && matchLoc;
       })
       .sort((a, b) => (a.nombre || '').localeCompare(b.nombre || ''));
-  }, [products, prodSearch, prodCatFilter, lowStockFilter]);
+  }, [products, prodSearch, prodCatFilter, lowStockFilter, prodLocFilter, storageLocations]);
 
   const firstEntradaDate = useMemo(
     () => getEarliestDate(entradas.map((e) => e.fecha)),
@@ -419,6 +469,7 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
       }
     }
 
+    const targetLoc = loteLocation || storageLocations[0] || 'Principal';
     setSavingLote(true);
     try {
       let ok = false;
@@ -434,12 +485,14 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
           isUnlimited: newUnlimited,
           isPrepared: newPrepared,
           allowedOptionIds: newPrepared ? newAllowedIds : [],
+          ubicacion: targetLoc,
         });
       } else if (loteProduct) {
         ok = await onSaveLoteExisting({
           productId: loteProduct.id,
           qty: parseInt(loteQty || '0', 10),
           cost: parseFloat(loteCost || '0'),
+          ubicacion: targetLoc,
         });
       }
       if (ok) resetLoteForm();
@@ -458,6 +511,7 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
         mode: mermaMode,
         qtyOrStock: parseInt(mermaQtyInput || '0', 10),
         motivo: mermaReason.trim(),
+        ubicacion: mermaLocation || storageLocations[0],
       });
       if (ok) {
         setMermaProduct(null);
@@ -543,6 +597,22 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                onClick={onOpenManageLocations}
+                className="flex h-11 items-center gap-1.5 rounded-2xl border border-cyan-500/35 bg-slate-900 px-3 text-xs font-bold text-cyan-300 hover:bg-slate-800 whitespace-nowrap"
+              >
+                <MapPin className="h-3.5 w-3.5" />
+                <span>Ubicaciones</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenTransferStock()}
+                className="flex h-11 items-center gap-1.5 rounded-2xl border border-cyan-500/35 bg-cyan-950/50 px-3 text-xs font-bold text-cyan-200 hover:bg-cyan-900/50 whitespace-nowrap"
+              >
+                <ArrowLeftRight className="h-3.5 w-3.5" />
+                <span>Mover</span>
+              </button>
+              <button
+                type="button"
                 onClick={onOpenManageCategories}
                 className="flex h-11 items-center gap-1.5 rounded-2xl border border-slate-700 bg-slate-900 px-3 text-xs font-bold text-slate-200 hover:bg-slate-800 whitespace-nowrap"
               >
@@ -568,6 +638,56 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
             </div>
           </div>
 
+          {/* Stock by Location Filter Strip */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+            <button
+              type="button"
+              onClick={() => setProdLocFilter('Todas')}
+              className={`flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors ${
+                prodLocFilter === 'Todas'
+                  ? 'border-cyan-500 bg-cyan-500/20 text-cyan-200'
+                  : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-white'
+              }`}
+            >
+              <span>Todas</span>
+              <span className="font-mono text-[11px] tabular-nums">({locationTotals.totalPieces})</span>
+            </button>
+            {storageLocations.map((loc) => (
+              <button
+                key={loc}
+                type="button"
+                onClick={() => setProdLocFilter(loc)}
+                className={`flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                  prodLocFilter === loc
+                    ? 'border-cyan-500 bg-cyan-500/20 font-bold text-cyan-200'
+                    : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-700'
+                }`}
+              >
+                <MapPin className="h-3 w-3 text-cyan-400" />
+                <span>{loc}</span>
+                <span className="font-mono text-[11px] text-cyan-300 tabular-nums">
+                  {locationTotals.counts[loc] || 0}
+                </span>
+              </button>
+            ))}
+            {locationTotals.unassignedTotal > 0 && (
+              <button
+                type="button"
+                onClick={() => setProdLocFilter('__unassigned__')}
+                className={`flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                  prodLocFilter === '__unassigned__'
+                    ? 'border-amber-500 bg-amber-500/20 font-bold text-amber-200'
+                    : 'border-amber-500/30 bg-slate-900 text-amber-300 hover:border-amber-500/50'
+                }`}
+              >
+                <span>Sin ubicar</span>
+                <span className="font-mono text-[11px] tabular-nums">
+                  {locationTotals.unassignedTotal}
+                </span>
+              </button>
+            )}
+          </div>
+
           {filteredProducts.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-800 py-12 text-center text-sm text-slate-500">
               No hay productos para mostrar.
@@ -581,12 +701,17 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                   const combo = isItemCombo(p);
                   const effStock = getEffectiveStock(p, products);
                   const low = !unlim && !combo && (p.stockTotal || 0) <= (p.stockMinimo || 5);
+                  const bd =
+                    !unlim && !combo ? getProductLocationBreakdown(p, storageLocations) : null;
+                  const activeLocEntries = bd
+                    ? Object.entries(bd.byLocation).filter(([, q]) => q > 0)
+                    : [];
                   return (
                     <div
                       key={p.id}
-                      className="flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-900 p-3.5"
+                      className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-900 p-3.5"
                     >
-                      <div className="min-w-0 flex-1 pr-2">
+                      <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-bold text-white">{p.nombre}</p>
                         <p className="mt-0.5 text-xs text-slate-400">
                           {p.categoria || 'General'} ·{' '}
@@ -602,11 +727,39 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                             </span>
                           )}
                         </p>
+                        {bd && (activeLocEntries.length > 0 || bd.unassigned > 0) && (
+                          <div className="mt-1.5 flex flex-wrap gap-1">
+                            {activeLocEntries.map(([locName, locQty]) => (
+                              <span
+                                key={locName}
+                                className="rounded-lg border border-cyan-500/20 bg-cyan-950/35 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-200"
+                              >
+                                {locName}:{' '}
+                                <span className="font-mono font-bold tabular-nums">{locQty}</span>
+                              </span>
+                            ))}
+                            {bd.unassigned > 0 && (
+                              <span className="rounded-lg border border-amber-500/25 bg-amber-950/30 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                                Sin ubicar: <span className="font-mono font-bold">{bd.unassigned}</span>
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex shrink-0 items-center gap-1.5">
                         <span className="font-mono text-sm font-bold text-indigo-400 tabular-nums">
                           {formatCurrency(getSalePrice(p))}
                         </span>
+                        {!unlim && !combo && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenTransferStock(p)}
+                            aria-label="Mover entre ubicaciones"
+                            className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-800 text-cyan-300 hover:bg-slate-700"
+                          >
+                            <ArrowLeftRight className="h-4 w-4" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => onOpenProductModal(p.id)}
@@ -627,10 +780,10 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                   <thead className="border-b border-slate-800 bg-slate-950/60 text-xs text-slate-400">
                     <tr>
                       <th className="p-3">Producto / Categoría</th>
-                      <th className="p-3">Stock / Mínimo</th>
+                      <th className="p-3">Stock / Ubicaciones</th>
                       <th className="p-3 text-right">Costo</th>
                       <th className="p-3 text-right">Venta</th>
-                      <th className="p-3 text-center">Editar</th>
+                      <th className="p-3 text-center">Acciones</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800 text-slate-200">
@@ -639,6 +792,11 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                       const combo = isItemCombo(p);
                       const effStock = getEffectiveStock(p, products);
                       const low = !unlim && !combo && (p.stockTotal || 0) <= (p.stockMinimo || 5);
+                      const bd =
+                        !unlim && !combo ? getProductLocationBreakdown(p, storageLocations) : null;
+                      const activeLocEntries = bd
+                        ? Object.entries(bd.byLocation).filter(([, q]) => q > 0)
+                        : [];
                       return (
                         <tr key={p.id} className="hover:bg-slate-800/40">
                           <td className="p-3">
@@ -658,9 +816,28 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                                 <InfinityIcon className="h-3.5 w-3.5" /> Ilimitado
                               </span>
                             ) : (
-                              <span className={low ? 'font-bold text-rose-400' : 'text-slate-200'}>
-                                {p.stockTotal || 0} pzs (mín {p.stockMinimo || 5})
-                              </span>
+                              <div>
+                                <span className={low ? 'font-bold text-rose-400' : 'text-slate-200'}>
+                                  {p.stockTotal || 0} pzs (mín {p.stockMinimo || 5})
+                                </span>
+                                {bd && (activeLocEntries.length > 0 || bd.unassigned > 0) && (
+                                  <div className="mt-1 flex flex-wrap gap-1 font-sans">
+                                    {activeLocEntries.map(([locName, locQty]) => (
+                                      <span
+                                        key={locName}
+                                        className="rounded-md border border-cyan-500/20 bg-cyan-950/35 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-200"
+                                      >
+                                        {locName}: <span className="font-mono font-bold">{locQty}</span>
+                                      </span>
+                                    ))}
+                                    {bd.unassigned > 0 && (
+                                      <span className="rounded-md border border-amber-500/25 bg-amber-950/30 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                                        Sin ubicar: <span className="font-mono font-bold">{bd.unassigned}</span>
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
                             )}
                           </td>
                           <td className="p-3 text-right font-mono text-xs text-slate-400 tabular-nums">
@@ -670,13 +847,26 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                             {formatCurrency(getSalePrice(p))}
                           </td>
                           <td className="p-3 text-center">
-                            <button
-                              type="button"
-                              onClick={() => onOpenProductModal(p.id)}
-                              className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-slate-800 text-indigo-400 hover:bg-slate-700"
-                            >
-                              <Pencil className="h-4 w-4" />
-                            </button>
+                            <div className="inline-flex items-center gap-1.5">
+                              {!unlim && !combo && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenTransferStock(p)}
+                                  title="Mover entre ubicaciones"
+                                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-slate-800 text-cyan-300 hover:bg-slate-700"
+                                >
+                                  <ArrowLeftRight className="h-4 w-4" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => onOpenProductModal(p.id)}
+                                title="Editar producto"
+                                className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-slate-800 text-indigo-400 hover:bg-slate-700"
+                              >
+                                <Pencil className="h-4 w-4" />
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -869,6 +1059,26 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
               </div>
             )}
 
+            {(!isNewProdMode || !newUnlimited) && (
+              <div className="space-y-1">
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-cyan-300">
+                  <MapPin className="h-3.5 w-3.5" />
+                  <span>Ubicación donde entra</span>
+                </label>
+                <select
+                  value={loteLocation || storageLocations[0] || ''}
+                  onChange={(e) => setLoteLocation(e.target.value)}
+                  className="h-11 w-full rounded-2xl border border-slate-800 bg-slate-950 px-3 text-xs font-semibold text-white focus:border-cyan-500 focus:outline-none"
+                >
+                  {storageLocations.map((loc) => (
+                    <option key={loc} value={loc}>
+                      {loc}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             {loteFormError && (
               <p className="rounded-xl border border-rose-500/40 bg-rose-950/30 px-3 py-2 text-xs font-semibold text-rose-300">
                 {loteFormError}
@@ -960,6 +1170,7 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                                     minute: '2-digit',
                                   })}{' '}
                                   · +{cant} pzs (disp {rem}) · {formatCurrency(cost)}/u
+                                  {e.ubicacion ? ` · ${e.ubicacion}` : ''}
                                 </p>
                               </div>
                               <div className="flex items-center gap-2">
@@ -1037,7 +1248,14 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                                     minute: '2-digit',
                                   })}
                                 </td>
-                                <td className="p-3 font-bold text-white">{e.productoNombre}</td>
+                                <td className="p-3 font-bold text-white">
+                                  <span>{e.productoNombre}</span>
+                                  {e.ubicacion && (
+                                    <span className="ml-2 rounded-md border border-cyan-500/25 bg-cyan-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-200">
+                                      {e.ubicacion}
+                                    </span>
+                                  )}
+                                </td>
                                 <td className="p-3 text-center font-mono tabular-nums">
                                   <span className="font-bold text-emerald-400">+{cant}</span>
                                   <span className="text-slate-500"> · disp </span>
@@ -1162,11 +1380,34 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
             />
 
             {mermaProduct && (
-              <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs">
-                <span className="text-slate-400">Stock actual en sistema</span>
-                <span className="font-mono font-bold text-white tabular-nums">
-                  {mermaProduct.stockTotal || 0} pzs
-                </span>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs">
+                  <span className="text-slate-400">Stock actual en sistema</span>
+                  <span className="font-mono font-bold text-white tabular-nums">
+                    {mermaProduct.stockTotal || 0} pzs
+                  </span>
+                </div>
+                {mermaMode === 'merma' &&
+                  mermaProduct.stockByLocation &&
+                  Object.keys(mermaProduct.stockByLocation).length > 0 && (
+                    <div>
+                      <label className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold text-cyan-300">
+                        <MapPin className="h-3 w-3" />
+                        <span>¿De qué ubicación se perdió?</span>
+                      </label>
+                      <select
+                        value={mermaLocation || storageLocations[0] || ''}
+                        onChange={(e) => setMermaLocation(e.target.value)}
+                        className="h-10 w-full rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-amber-500 focus:outline-none"
+                      >
+                        {storageLocations.map((loc) => (
+                          <option key={loc} value={loc}>
+                            {loc} ({mermaProduct.stockByLocation?.[loc] || 0} pzs)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
               </div>
             )}
 

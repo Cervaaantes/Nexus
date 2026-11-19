@@ -485,8 +485,8 @@ export const ConfigView: React.FC<ConfigViewProps> = ({
                       <span>Bloquear Nexus Bar con NIP</span>
                     </p>
                     <p className="mt-0.5 text-[11px] text-slate-400">
-                      Si alguien intenta cambiar a Nexus Bar desde otro celular, pedirá tu NIP de 4
-                      dígitos.
+                      Pide tu NIP de 4 dígitos al abrir o entrar a Nexus Bar, con sesión activa de 20
+                      min sin actividad.
                     </p>
                   </div>
                   <button

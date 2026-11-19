@@ -886,16 +886,27 @@ export const CajaModal: React.FC<{
   sales
     .filter((s) => getLocalDateKey(s.fecha) === todayKey)
     .forEach((s) => {
-      if (s.metodo === 'Efectivo') efectivoHoy += s.total || 0;
+      if (s.paymentSplits && s.paymentSplits.length > 0) {
+        s.paymentSplits.forEach((sp) => {
+          if (sp.method === 'Efectivo') efectivoHoy += sp.amount || 0;
+          else if (sp.method === 'Tarjeta') tarjetaHoy += sp.amount || 0;
+          else if (sp.method === 'Transferencia') transferHoy += sp.amount || 0;
+        });
+      } else if (s.metodo === 'Efectivo') efectivoHoy += s.total || 0;
       else if (s.metodo === 'Tarjeta') tarjetaHoy += s.total || 0;
       else if (s.metodo === 'Transferencia') transferHoy += s.total || 0;
       else if (s.metodo === 'Crédito') efectivoHoy += s.abonoInicial || 0;
     });
 
   const todayMovs = cajaMovs.filter((m) => getLocalDateKey(m.fecha) === todayKey);
-  const ingresosExtra = todayMovs
+  let ingresosExtra = 0;
+  todayMovs
     .filter((m) => m.tipo === 'Ingreso')
-    .reduce((a, m) => a + (m.monto || 0), 0);
+    .forEach((m) => {
+      if (m.metodo === 'Tarjeta') tarjetaHoy += m.monto || 0;
+      else if (m.metodo === 'Transferencia') transferHoy += m.monto || 0;
+      else ingresosExtra += m.monto || 0;
+    });
   const retirosHoy = todayMovs
     .filter((m) => m.tipo === 'Retiro')
     .reduce((a, m) => a + (m.monto || 0), 0);
@@ -927,7 +938,7 @@ export const CajaModal: React.FC<{
 
   const handleSendCorteWhatsApp = () => {
     const msg =
-      `📊 *CORTE DE CAJA - ${getBusinessLabel(business)}*\n` +
+      `*CORTE DE CAJA - ${getBusinessLabel(business)}*\n` +
       `Fecha: ${new Date().toLocaleDateString('es-MX')}\n` +
       `------------------------\n` +
       `Fondo inicial: ${formatCurrency(fondoNum)}\n` +
