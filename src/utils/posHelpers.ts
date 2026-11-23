@@ -762,3 +762,83 @@ export function exportSalesCSV(sales: Sale[], business: BusinessId): void {
   link.download = `Ventas_${business}_${getLocalDateKey(new Date())}.csv`;
   link.click();
 }
+
+export type DateRangePreset =
+  | 'hoy'
+  | 'ayer'
+  | 'semana'
+  | 'semana_pasada'
+  | 'mes'
+  | 'mes_pasado'
+  | 'todos';
+
+export function getDateRangeBounds(
+  preset: DateRangePreset,
+  reference = new Date()
+): { start: Date; end: Date } | null {
+  const y = reference.getFullYear();
+  const m = reference.getMonth();
+  const d = reference.getDate();
+
+  if (preset === 'todos') return null;
+
+  if (preset === 'hoy') {
+    return {
+      start: new Date(y, m, d, 0, 0, 0, 0),
+      end: new Date(y, m, d, 23, 59, 59, 999),
+    };
+  }
+
+  if (preset === 'ayer') {
+    return {
+      start: new Date(y, m, d - 1, 0, 0, 0, 0),
+      end: new Date(y, m, d - 1, 23, 59, 59, 999),
+    };
+  }
+
+  if (preset === 'semana') {
+    const diffToMon = (reference.getDay() + 6) % 7;
+    const start = new Date(y, m, d - diffToMon, 0, 0, 0, 0);
+    const end = new Date(y, m, d + (6 - diffToMon), 23, 59, 59, 999);
+    return { start, end };
+  }
+
+  if (preset === 'semana_pasada') {
+    const diffToMon = (reference.getDay() + 6) % 7;
+    const start = new Date(y, m, d - diffToMon - 7, 0, 0, 0, 0);
+    const end = new Date(y, m, d - diffToMon - 1, 23, 59, 59, 999);
+    return { start, end };
+  }
+
+  if (preset === 'mes') {
+    return {
+      start: new Date(y, m, 1, 0, 0, 0, 0),
+      end: new Date(y, m + 1, 0, 23, 59, 59, 999),
+    };
+  }
+
+  // mes_pasado
+  return {
+    start: new Date(y, m - 1, 1, 0, 0, 0, 0),
+    end: new Date(y, m, 0, 23, 59, 59, 999),
+  };
+}
+
+export function isAbonoMovimiento(m: { esAbono?: boolean; tipo?: string; concepto?: string }): boolean {
+  if (m.esAbono) return true;
+  return m.tipo === 'Ingreso' && normalizeTxt(m.concepto || '').startsWith('abono');
+}
+
+export function parseAbonoCustomerName(m: {
+  clienteNombre?: string;
+  concepto?: string;
+}): string {
+  if (m.clienteNombre && m.clienteNombre.trim()) return m.clienteNombre.trim();
+  const raw = (m.concepto || '').trim();
+  const idx = raw.indexOf(':');
+  if (idx !== -1) {
+    const after = raw.slice(idx + 1).trim();
+    if (after) return after;
+  }
+  return raw || 'Cliente';
+}

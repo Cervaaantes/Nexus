@@ -1,7 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Calendar, ChevronLeft, ChevronRight, X } from 'lucide-react';
-import { getLocalDateKey, MONTH_NAMES } from '../utils/posHelpers';
+import { Calendar, ChevronDown, ChevronLeft, ChevronRight, X } from 'lucide-react';
+import {
+  type DateRangePreset,
+  getDateRangeBounds,
+  getLocalDateKey,
+  MONTH_NAMES,
+} from '../utils/posHelpers';
 
 interface DateMonthBarProps {
   monthDate: Date;
@@ -10,6 +15,8 @@ interface DateMonthBarProps {
   onChangeExactDate: (isoDate: string) => void;
   onSelectHoy?: () => void;
   hoyActive?: boolean;
+  activePreset?: DateRangePreset | 'custom';
+  onSelectPreset?: (preset: DateRangePreset) => void;
   showTodos?: boolean;
   todosActive?: boolean;
   onSelectTodos?: () => void;
@@ -91,6 +98,8 @@ export const DateMonthBar: React.FC<DateMonthBarProps> = ({
   onChangeExactDate,
   onSelectHoy,
   hoyActive,
+  activePreset,
+  onSelectPreset,
   showTodos = false,
   todosActive = false,
   onSelectTodos,
@@ -102,8 +111,14 @@ export const DateMonthBar: React.FC<DateMonthBarProps> = ({
   className = '',
 }) => {
   const calBtnRef = useRef<HTMLButtonElement>(null);
+  const presetBtnRef = useRef<HTMLButtonElement>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [presetOpen, setPresetOpen] = useState(false);
   const [popoverPos, setPopoverPos] = useState<{ top: number; left: number }>({
+    top: 64,
+    left: 16,
+  });
+  const [presetPos, setPresetPos] = useState<{ top: number; left: number }>({
     top: 64,
     left: 16,
   });
@@ -142,7 +157,65 @@ export const DateMonthBar: React.FC<DateMonthBarProps> = ({
 
   const styles = ACCENT_CLASSES[accent];
   const todayKey = getLocalDateKey(now);
-  const isHoyActive = hoyActive !== undefined ? hoyActive : exactDate === todayKey;
+  const isHoyActive =
+    onSelectPreset && activePreset
+      ? activePreset === 'hoy' ||
+        activePreset === 'ayer' ||
+        activePreset === 'semana' ||
+        activePreset === 'semana_pasada' ||
+        activePreset === 'todos'
+      : hoyActive !== undefined
+        ? hoyActive
+        : exactDate === todayKey;
+
+  const presetButtonLabel = useMemo(() => {
+    if (!onSelectPreset || !activePreset) return 'Hoy';
+    switch (activePreset) {
+      case 'ayer':
+        return 'Ayer';
+      case 'semana':
+        return 'Esta semana';
+      case 'semana_pasada':
+        return 'Sem. pasada';
+      case 'todos':
+        return 'Todo';
+      default:
+        return 'Hoy';
+    }
+  }, [onSelectPreset, activePreset]);
+
+  const presetOptions = useMemo(() => {
+    const fmt = (d: Date) =>
+      `${d.getDate()} ${MONTH_NAMES[d.getMonth()].slice(0, 3).toLowerCase()}`;
+    const items: Array<{ id: DateRangePreset; label: string; hint: string }> = [
+      { id: 'hoy', label: 'Hoy', hint: fmt(now) },
+      { id: 'ayer', label: 'Ayer', hint: fmt(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)) },
+      {
+        id: 'semana',
+        label: 'Esta semana',
+        hint: (() => {
+          const b = getDateRangeBounds('semana', now);
+          return b ? `${fmt(b.start)} - ${fmt(now)}` : '';
+        })(),
+      },
+      {
+        id: 'semana_pasada',
+        label: 'Semana pasada',
+        hint: (() => {
+          const b = getDateRangeBounds('semana_pasada', now);
+          return b ? `${fmt(b.start)} - ${fmt(b.end)}` : '';
+        })(),
+      },
+      { id: 'mes', label: 'Este mes', hint: MONTH_NAMES[now.getMonth()] },
+      {
+        id: 'mes_pasado',
+        label: 'Mes pasado',
+        hint: MONTH_NAMES[new Date(now.getFullYear(), now.getMonth() - 1, 1).getMonth()],
+      },
+      { id: 'todos', label: 'Todo el historial', hint: 'Siempre' },
+    ];
+    return items;
+  }, [todayKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const currentMonthVal = getMonthIndex(monthDate);
   const canGoPrevMonth = currentMonthVal > minMonthVal;
@@ -173,7 +246,19 @@ export const DateMonthBar: React.FC<DateMonthBarProps> = ({
     setPopoverPos({ top, left });
   };
 
+  const updatePresetPosition = () => {
+    const btn = presetBtnRef.current;
+    if (!btn) return;
+    const rect = btn.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const menuWidth = 228;
+    const left = Math.max(8, Math.min(rect.left, vw - menuWidth - 8));
+    const top = Math.min(rect.bottom + 8, window.innerHeight - 290);
+    setPresetPos({ top, left });
+  };
+
   const handleTogglePicker = () => {
+    setPresetOpen(false);
     if (!pickerOpen) {
       const parsed = exactDate ? parseIsoDate(exactDate) : null;
       setViewMonth(clampMonth(parsed ?? monthDate));
@@ -182,12 +267,26 @@ export const DateMonthBar: React.FC<DateMonthBarProps> = ({
     setPickerOpen((prev) => !prev);
   };
 
+  const handleTogglePresetMenu = () => {
+    setPickerOpen(false);
+    if (!presetOpen) {
+      updatePresetPosition();
+    }
+    setPresetOpen((prev) => !prev);
+  };
+
   useEffect(() => {
-    if (!pickerOpen) return;
+    if (!pickerOpen && !presetOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setPickerOpen(false);
+      if (e.key === 'Escape') {
+        setPickerOpen(false);
+        setPresetOpen(false);
+      }
     };
-    const onResizeOrScroll = () => updatePopoverPosition();
+    const onResizeOrScroll = () => {
+      if (pickerOpen) updatePopoverPosition();
+      if (presetOpen) updatePresetPosition();
+    };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('resize', onResizeOrScroll);
     window.addEventListener('scroll', onResizeOrScroll, true);
@@ -196,7 +295,7 @@ export const DateMonthBar: React.FC<DateMonthBarProps> = ({
       window.removeEventListener('resize', onResizeOrScroll);
       window.removeEventListener('scroll', onResizeOrScroll, true);
     };
-  }, [pickerOpen]);
+  }, [pickerOpen, presetOpen]);
 
   const calendarDays = useMemo(() => {
     const year = viewMonth.getFullYear();
@@ -250,21 +349,30 @@ export const DateMonthBar: React.FC<DateMonthBarProps> = ({
 
       {!hideHoy && (
         <button
+          ref={presetBtnRef}
           type="button"
           onClick={() => {
-            if (onSelectHoy) {
+            if (onSelectPreset) {
+              handleTogglePresetMenu();
+            } else if (onSelectHoy) {
               onSelectHoy();
             } else {
               onChangeExactDate(todayKey);
             }
           }}
-          className={`h-8 shrink-0 rounded-xl px-2 text-[11px] font-bold transition-colors whitespace-nowrap sm:px-2.5 sm:text-xs ${
+          aria-expanded={onSelectPreset ? presetOpen : undefined}
+          className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-xl px-2 text-[11px] font-bold transition-colors whitespace-nowrap sm:px-2.5 sm:text-xs ${
             isHoyActive
               ? styles.activeBtn
               : 'text-slate-200 hover:bg-slate-700/80 hover:text-white'
           }`}
         >
-          Hoy
+          <span>{presetButtonLabel}</span>
+          {onSelectPreset && (
+            <ChevronDown
+              className={`h-3 w-3 transition-transform ${presetOpen ? 'rotate-180' : ''}`}
+            />
+          )}
         </button>
       )}
 
@@ -459,6 +567,53 @@ export const DateMonthBar: React.FC<DateMonthBarProps> = ({
                   </button>
                 )}
               </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {presetOpen &&
+        onSelectPreset &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-[120]">
+            <div
+              className="fixed inset-0 bg-slate-950/35 backdrop-blur-[1px]"
+              onClick={() => setPresetOpen(false)}
+            />
+            <div
+              role="menu"
+              aria-label="Seleccionar período"
+              style={{ top: presetPos.top, left: presetPos.left, width: 228 }}
+              className="fixed z-[121] space-y-1 rounded-2xl border border-slate-600/50 bg-slate-900 p-1.5 text-slate-100 shadow-2xl shadow-black/60"
+            >
+              {presetOptions.map((opt) => {
+                const isSelected = activePreset === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectPreset(opt.id);
+                      setPresetOpen(false);
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition-colors ${
+                      isSelected
+                        ? styles.activeBtn
+                        : 'text-slate-200 hover:bg-slate-800 hover:text-white'
+                    }`}
+                  >
+                    <span className="font-bold">{opt.label}</span>
+                    <span
+                      className={`text-[10px] ${
+                        isSelected ? 'text-white/85' : 'text-slate-400'
+                      }`}
+                    >
+                      {opt.hint}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>,
           document.body

@@ -185,6 +185,11 @@ export interface CajaMovimiento {
   monto: number;
   metodo?: 'Efectivo' | 'Tarjeta' | 'Transferencia';
   fecha: string;
+  esAbono?: boolean;
+  clienteId?: string;
+  clienteNombre?: string;
+  saldoAnterior?: number;
+  saldoRestante?: number;
 }
 
 export interface AppToast {

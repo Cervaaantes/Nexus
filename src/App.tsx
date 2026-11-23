@@ -2162,6 +2162,11 @@ export default function App() {
           monto: effective,
           metodo: params.paymentMethod,
           fecha: nowIso,
+          esAbono: true,
+          clienteId: abonoCustomerObj.id,
+          clienteNombre: abonoCustomerObj.nombre,
+          saldoAnterior: currentDebt,
+          saldoRestante: nextDebt,
         });
 
         await commitBatchOfflineSafe(
@@ -3056,6 +3061,12 @@ export default function App() {
             <HistorialView
               business={business}
               sales={sales}
+              products={products}
+              entradas={entradas}
+              mermas={mermas}
+              cajaMovs={cajaMovs}
+              expenses={expenses}
+              customers={customers}
               onOpenSaleDetail={(id) => setDetailSaleId(id)}
               onPrintSale={handlePrintSale}
             />
