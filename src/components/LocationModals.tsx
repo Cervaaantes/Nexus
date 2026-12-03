@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import type { Product } from '../types/pos';
 import { getProductLocationBreakdown, isItemCombo, isItemUnlimited } from '../utils/posHelpers';
+import { ActionMenu } from './ActionMenu';
 import { ProductAutocomplete } from './ProductAutocomplete';
 
 export const UNASSIGNED_LOC_KEY = '__unassigned__';
@@ -106,7 +107,7 @@ export const ManageLocationsModal: React.FC<{
             type="text"
             value={newLoc}
             onChange={(e) => setNewLoc(e.target.value)}
-            placeholder="Ej. Refri, Mi Casa, Bodega..."
+            placeholder="Nombre de ubicación"
             className="h-11 flex-1 rounded-2xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-cyan-500 focus:outline-none"
           />
           <button
@@ -139,31 +140,34 @@ export const ManageLocationsModal: React.FC<{
                     </span>
                   )}
                 </div>
-                <div className="flex items-center gap-1.5">
-                  {!isPrimary && (
-                    <button
-                      type="button"
-                      disabled={saving}
-                      onClick={() => void handleSetPrimary(loc)}
-                      title="Marcar como ubicación principal de venta"
-                      className="flex h-8 items-center gap-1 rounded-xl border border-slate-700 bg-slate-800 px-2.5 text-[11px] font-semibold text-slate-300 hover:border-cyan-500/40 hover:text-cyan-300"
-                    >
-                      <Star className="h-3 w-3" />
-                      <span>Principal</span>
-                    </button>
-                  )}
-                  {list.length > 1 && (
-                    <button
-                      type="button"
-                      disabled={saving}
-                      onClick={() => void handleRemove(loc)}
-                      aria-label={`Quitar ${loc}`}
-                      className="flex h-8 w-8 items-center justify-center rounded-xl text-rose-400 hover:bg-rose-950/60"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
+                <ActionMenu
+                  size="xs"
+                  ariaLabel={`Opciones de ${loc}`}
+                  items={[
+                    ...(!isPrimary
+                      ? [
+                          {
+                            label: 'Marcar como principal',
+                            icon: <Star className="h-3.5 w-3.5" />,
+                            onClick: () => void handleSetPrimary(loc),
+                            tone: 'cyan' as const,
+                            disabled: saving,
+                          },
+                        ]
+                      : []),
+                    ...(list.length > 1
+                      ? [
+                          {
+                            label: 'Eliminar',
+                            icon: <Trash2 className="h-3.5 w-3.5" />,
+                            onClick: () => void handleRemove(loc),
+                            tone: 'danger' as const,
+                            disabled: saving,
+                          },
+                        ]
+                      : []),
+                  ]}
+                />
               </div>
             );
           })}

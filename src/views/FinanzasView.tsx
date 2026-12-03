@@ -301,79 +301,19 @@ export const FinanzasView: React.FC<FinanzasViewProps> = ({
 
   return (
     <section className="flex-1 space-y-4 overflow-y-auto p-3 sm:p-6">
-      <div className="flex flex-col gap-2.5 border-b border-slate-800 pb-3 xl:flex-row xl:items-center xl:justify-between">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <h2 className="font-display text-lg font-bold text-white sm:text-xl">Finanzas</h2>
-            <div className="flex gap-1 rounded-2xl border border-slate-800 bg-slate-900 p-1 text-[11px] sm:text-xs">
-              <button
-                type="button"
-                onClick={() => onChangeSubTab('resumen')}
-                className={`min-h-[32px] rounded-xl px-2.5 font-bold transition-colors whitespace-nowrap sm:min-h-[34px] sm:px-3 ${
-                  activeSubTab === 'resumen'
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                Resumen
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeSubTab('inversion')}
-                className={`min-h-[32px] rounded-xl px-2.5 font-bold transition-colors whitespace-nowrap sm:min-h-[34px] sm:px-3 ${
-                  activeSubTab === 'inversion'
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                Inversión
-              </button>
-            </div>
+      {/* Scrollable Title & Period Exports */}
+      <div className="flex flex-col gap-2.5 xl:flex-row xl:items-center xl:justify-between">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-indigo-500/25 bg-indigo-600/15 text-indigo-400">
+            <TrendingUp className="h-5 w-5" />
           </div>
-
-          {activeSubTab === 'resumen' && (
-            <select
-              value={period}
-              onChange={(e) => {
-                const val = e.target.value as PeriodType;
-                if (val !== 'customDate') setExactDate('');
-                setPeriod(val);
-              }}
-              aria-label="Seleccionar período"
-              className="h-10 max-w-[104px] shrink-0 rounded-2xl border border-indigo-500/40 bg-indigo-600/15 px-2 text-xs font-bold text-indigo-300 focus:outline-none sm:max-w-none sm:px-3 xl:hidden"
-            >
-              <option value="hoy">Hoy</option>
-              <option value="semana">Semana</option>
-              <option value="mes">Mes</option>
-              <option value="anio">Año</option>
-              <option value="custom">Elegir mes</option>
-              <option value="customDate">Día exacto</option>
-              <option value="todos">Histórico</option>
-            </select>
-          )}
+          <h2 className="font-display text-lg font-bold tracking-tight text-white sm:text-xl">
+            Finanzas
+          </h2>
         </div>
 
         {activeSubTab === 'resumen' && (
           <div className="flex flex-wrap items-center justify-between gap-1.5 sm:justify-end sm:gap-2">
-            <select
-              value={period}
-              onChange={(e) => {
-                const val = e.target.value as PeriodType;
-                if (val !== 'customDate') setExactDate('');
-                setPeriod(val);
-              }}
-              aria-label="Seleccionar período"
-              className="hidden h-11 shrink-0 rounded-2xl border border-indigo-500/40 bg-indigo-600/15 px-3 text-xs font-bold text-indigo-300 focus:outline-none xl:block"
-            >
-              <option value="hoy">Hoy</option>
-              <option value="semana">Semana</option>
-              <option value="mes">Mes</option>
-              <option value="anio">Año</option>
-              <option value="custom">Elegir mes</option>
-              <option value="customDate">Día exacto</option>
-              <option value="todos">Histórico</option>
-            </select>
-
             <DateMonthBar
               monthDate={monthDate}
               exactDate={exactDate}
@@ -417,6 +357,55 @@ export const FinanzasView: React.FC<FinanzasViewProps> = ({
         )}
       </div>
 
+      {/* Sticky Indispensable Tabs + Period Selector Bar */}
+      <div className="nexus-sticky-bar sticky top-0 z-20 -mx-3 flex items-center justify-between gap-2 px-3 py-2.5 sm:-mx-6 sm:px-6">
+        <div className="flex gap-1 rounded-2xl border border-slate-800 bg-slate-900 p-1 text-[11px] sm:text-xs">
+          <button
+            type="button"
+            onClick={() => onChangeSubTab('resumen')}
+            className={`min-h-[34px] rounded-xl px-3 font-bold transition-colors whitespace-nowrap sm:min-h-[36px] sm:px-3.5 ${
+              activeSubTab === 'resumen'
+                ? 'bg-indigo-600 text-white'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            Resumen
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeSubTab('inversion')}
+            className={`min-h-[34px] rounded-xl px-3 font-bold transition-colors whitespace-nowrap sm:min-h-[36px] sm:px-3.5 ${
+              activeSubTab === 'inversion'
+                ? 'bg-emerald-600 text-white'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            Inversión
+          </button>
+        </div>
+
+        {activeSubTab === 'resumen' && (
+          <select
+            value={period}
+            onChange={(e) => {
+              const val = e.target.value as PeriodType;
+              if (val !== 'customDate') setExactDate('');
+              setPeriod(val);
+            }}
+            aria-label="Seleccionar período"
+            className="h-10 shrink-0 rounded-2xl border border-indigo-500/40 bg-indigo-600/15 px-3 text-xs font-bold text-indigo-300 focus:outline-none sm:h-10"
+          >
+            <option value="hoy">Hoy</option>
+            <option value="semana">Semana</option>
+            <option value="mes">Mes</option>
+            <option value="anio">Año</option>
+            <option value="custom">Elegir mes</option>
+            <option value="customDate">Día exacto</option>
+            <option value="todos">Histórico</option>
+          </select>
+        )}
+      </div>
+
       {activeSubTab === 'inversion' ? (
         <ReinversionView
           embedded
@@ -432,11 +421,11 @@ export const FinanzasView: React.FC<FinanzasViewProps> = ({
 
       {/* 4 KPI Cards */}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
-        <div className="surface-card rounded-2xl border border-indigo-500/20 bg-slate-900/90 p-3.5">
+        <div className="surface-card rounded-2xl border border-white/[0.07] bg-slate-900/90 p-3.5 sm:p-4">
           <span className="text-[11px] font-semibold text-slate-400">
             Ventas ({periodLabel})
           </span>
-          <p className="mt-1 font-mono text-lg font-bold text-indigo-400 tabular-nums sm:text-xl">
+          <p className="mt-1 font-mono text-lg font-extrabold text-indigo-400 tabular-nums sm:text-xl">
             {formatCurrency(totalVentas)}
           </p>
           <span className="mt-0.5 block font-mono text-[10px] text-slate-500 tabular-nums">
@@ -445,9 +434,9 @@ export const FinanzasView: React.FC<FinanzasViewProps> = ({
           </span>
         </div>
 
-        <div className="surface-card rounded-2xl border border-amber-500/20 bg-slate-900/90 p-3.5">
+        <div className="surface-card rounded-2xl border border-white/[0.07] bg-slate-900/90 p-3.5 sm:p-4">
           <span className="text-[11px] font-semibold text-amber-400">Costo PEPS</span>
-          <p className="mt-1 font-mono text-lg font-bold text-amber-400 tabular-nums sm:text-xl">
+          <p className="mt-1 font-mono text-lg font-extrabold text-amber-400 tabular-nums sm:text-xl">
             {formatCurrency(totalCosto)}
           </p>
           <span className="mt-0.5 block font-mono text-[10px] text-slate-500 tabular-nums">
@@ -455,15 +444,15 @@ export const FinanzasView: React.FC<FinanzasViewProps> = ({
           </span>
         </div>
 
-        <div className="surface-card rounded-2xl border border-rose-500/20 bg-slate-900/90 p-3.5">
+        <div className="surface-card rounded-2xl border border-white/[0.07] bg-slate-900/90 p-3.5 sm:p-4">
           <span className="text-[11px] font-semibold text-rose-400">Gastos + Mermas</span>
-          <p className="mt-1 font-mono text-lg font-bold text-rose-400 tabular-nums sm:text-xl">
+          <p className="mt-1 font-mono text-lg font-extrabold text-rose-400 tabular-nums sm:text-xl">
             {formatCurrency(totalGastosMermas)}
           </p>
           <span className="mt-0.5 block text-[10px] text-slate-500">Egresos del período</span>
         </div>
 
-        <div className="surface-card rounded-2xl border border-emerald-500/35 bg-emerald-950/25 p-3.5">
+        <div className="surface-card rounded-2xl border border-emerald-500/35 bg-slate-900/90 p-3.5 sm:p-4">
           <span className="text-[11px] font-bold text-emerald-400">Ganancia Neta</span>
           <p
             className={`mt-1 font-mono text-lg font-extrabold tabular-nums sm:text-xl ${

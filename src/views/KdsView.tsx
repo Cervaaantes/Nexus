@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { Sale, SaleItem } from '../types/pos';
 import { formatCurrency, getFormattedTicketCode, normalizeTxt } from '../utils/posHelpers';
+import { ActionMenu } from '../components/ActionMenu';
 import { SearchBar } from '../components/SearchBar';
 
 const BASE_TABLES = new Set(['Barra', 'Mesa 1', 'Mesa 2', 'Mesa 3']);
@@ -76,21 +77,30 @@ export const KdsView: React.FC<KdsViewProps> = ({
 
   return (
     <section className="flex-1 space-y-5 overflow-y-auto p-3 sm:p-6">
-      <div className="flex flex-col justify-between gap-3 border-b border-slate-800 pb-3 sm:flex-row sm:items-center">
+      <div className="flex items-center gap-3">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-indigo-500/25 bg-indigo-600/15 text-indigo-400">
+          <UtensilsCrossed className="h-5 w-5" />
+        </div>
         <div>
-          <h2 className="font-display text-lg font-bold text-white sm:text-xl">
+          <h2 className="font-display text-lg font-bold tracking-tight text-white sm:text-xl">
             Mesas y Comandas
           </h2>
           <p className="text-xs text-slate-400">
-            Cuentas activas por mesa · 0-3 min Normal · 3-7 min Atención · +7 min Urgente
+            Cuentas activas · 0-3 min Normal · 3-7 min Atención · +7 min Urgente
           </p>
         </div>
+      </div>
+
+      <div className="nexus-sticky-bar sticky top-0 z-20 -mx-3 flex items-center justify-between gap-2.5 px-3 py-2.5 sm:-mx-6 sm:px-6">
         <SearchBar
           value={search}
           onChange={setSearch}
           placeholder="Buscar mesa o folio..."
-          className="w-full sm:w-64"
+          className="min-w-0 flex-1 sm:max-w-xs"
         />
+        <span className="shrink-0 font-mono text-xs font-semibold text-slate-400 tabular-nums">
+          {openTablesCount} abiertas · {pendingOrders.length} comandas
+        </span>
       </div>
 
       {/* Mesas y Cuentas Abiertas */}
@@ -109,7 +119,7 @@ export const KdsView: React.FC<KdsViewProps> = ({
               type="text"
               value={newTableName}
               onChange={(e) => setNewTableName(e.target.value)}
-              placeholder="Nueva mesa (ej. Mesa 4)"
+              placeholder="Nueva mesa"
               className="h-10 min-w-0 flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-indigo-500 focus:outline-none sm:w-44"
             />
             <button
@@ -132,12 +142,12 @@ export const KdsView: React.FC<KdsViewProps> = ({
             return (
               <div
                 key={name}
-                className={`relative flex flex-col justify-between rounded-2xl border p-3 transition-colors ${
+                className={`surface-card relative flex flex-col justify-between rounded-2xl border p-3 hover:-translate-y-0.5 ${
                   isActive
-                    ? 'border-amber-500 bg-amber-500/15'
+                    ? 'border-amber-500/70 bg-amber-500/15'
                     : count > 0
                       ? 'border-emerald-500/35 bg-slate-950'
-                      : 'border-slate-800 bg-slate-950'
+                      : 'border-white/[0.07] bg-slate-950/90'
                 }`}
               >
                 <div className="flex items-start justify-between gap-1">
@@ -174,15 +184,19 @@ export const KdsView: React.FC<KdsViewProps> = ({
                     </div>
                   </button>
                   {canDelete && (
-                    <button
-                      type="button"
-                      onClick={() => onDeleteTable?.(name)}
-                      aria-label={`Eliminar ${name}`}
-                      title={`Eliminar ${name}`}
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-rose-500/15 hover:text-rose-400"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    <ActionMenu
+                      size="xs"
+                      ariaLabel={`Opciones de ${name}`}
+                      buttonClassName="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white"
+                      items={[
+                        {
+                          label: 'Eliminar mesa',
+                          icon: <Trash2 className="h-3.5 w-3.5" />,
+                          onClick: () => onDeleteTable?.(name),
+                          tone: 'danger',
+                        },
+                      ]}
+                    />
                   )}
                 </div>
 

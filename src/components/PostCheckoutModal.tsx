@@ -1,12 +1,14 @@
-import React, { useEffect, useState } from 'react';
-import { CheckCircle2, MessageCircle, Printer, Send, X } from 'lucide-react';
+import React from 'react';
+import { CheckCircle2, Printer, X } from 'lucide-react';
 import type { BusinessId, Customer, Sale } from '../types/pos';
 import {
   buildSaleWhatsAppMessage,
   formatCurrency,
   getFormattedTicketCode,
+  normalizeTxt,
   openWhatsAppUrl,
 } from '../utils/posHelpers';
+import { WhatsAppSendBlock } from './WhatsAppSendBlock';
 
 interface PostCheckoutModalProps {
   sale: Sale | null;
@@ -16,6 +18,7 @@ interface PostCheckoutModalProps {
   ticketFooter?: string;
   onClose: () => void;
   onPrintSale?: (sale: Sale) => void;
+  onSaveCustomerPhone?: (customerId: string, phone: string) => Promise<void>;
 }
 
 export const PostCheckoutModal: React.FC<PostCheckoutModalProps> = ({
@@ -26,22 +29,18 @@ export const PostCheckoutModal: React.FC<PostCheckoutModalProps> = ({
   ticketFooter,
   onClose,
   onPrintSale,
+  onSaveCustomerPhone,
 }) => {
-  const [customPhone, setCustomPhone] = useState('');
-  const [askPhone, setAskPhone] = useState(false);
-
-  useEffect(() => {
-    if (sale) {
-      setCustomPhone('');
-      setAskPhone(false);
-    }
-  }, [sale]);
-
   if (!sale) return null;
 
-  const matchedCustomer = customers.find((c) => c.id === sale.clienteId);
+  const matchedCustomer = customers.find(
+    (c) =>
+      c.id === sale.clienteId ||
+      (sale.cliente &&
+        sale.cliente !== 'Cliente General' &&
+        normalizeTxt(c.nombre) === normalizeTxt(sale.cliente))
+  );
   const savedPhone = matchedCustomer?.telefono?.replace(/\D/g, '') || '';
-  const hasSavedPhone = savedPhone.length >= 10;
 
   const handleSendWhatsApp = (phoneToUse?: string | null) => {
     const msg = buildSaleWhatsAppMessage(sale, business, { ticketSubtitle, ticketFooter });
@@ -152,72 +151,37 @@ export const PostCheckoutModal: React.FC<PostCheckoutModalProps> = ({
         </div>
 
         <div className="space-y-2.5">
-          {hasSavedPhone ? (
-            <button
-              type="button"
-              onClick={() => handleSendWhatsApp(savedPhone)}
-              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 text-sm font-bold text-white transition-colors hover:bg-emerald-500"
-            >
-              <MessageCircle className="h-4 w-4" />
-              <span>Enviar Ticket a {matchedCustomer?.nombre}</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => handleSendWhatsApp(null)}
-              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 text-sm font-bold text-white transition-colors hover:bg-emerald-500"
-            >
-              <MessageCircle className="h-4 w-4" />
-              <span>Enviar Ticket por WhatsApp</span>
-            </button>
-          )}
+          <WhatsAppSendBlock
+            customerId={matchedCustomer?.id}
+            customerName={matchedCustomer?.nombre || sale.cliente}
+            savedPhone={savedPhone}
+            primaryLabel={
+              matchedCustomer ? `Enviar Ticket a ${matchedCustomer.nombre}` : 'Enviar Ticket por WhatsApp'
+            }
+            onSend={handleSendWhatsApp}
+            onSaveCustomerPhone={onSaveCustomerPhone}
+            resetKey={sale.id}
+          />
 
-          {!askPhone ? (
-            <div className="flex gap-2">
-              {onPrintSale && (
-                <button
-                  type="button"
-                  onClick={() => onPrintSale(sale)}
-                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-slate-700 bg-slate-800 px-3.5 text-xs font-semibold text-indigo-300 hover:bg-slate-700"
-                >
-                  <Printer className="h-4 w-4" />
-                  <span>Imprimir</span>
-                </button>
-              )}
+          <div className="flex gap-2">
+            {onPrintSale && (
               <button
                 type="button"
-                onClick={() => setAskPhone(true)}
-                className="min-h-[44px] flex-1 rounded-2xl border border-slate-700 bg-slate-800 text-xs font-semibold text-emerald-400 hover:bg-slate-700"
+                onClick={() => onPrintSale(sale)}
+                className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-2xl border border-slate-700 bg-slate-800 px-3.5 text-xs font-semibold text-indigo-300 hover:bg-slate-700"
               >
-                Escribir número
+                <Printer className="h-4 w-4" />
+                <span>Imprimir</span>
               </button>
-              <button
-                type="button"
-                onClick={onClose}
-                className="min-h-[44px] flex-1 rounded-2xl bg-indigo-600 text-xs font-bold text-white hover:bg-indigo-500"
-              >
-                Nueva Venta
-              </button>
-            </div>
-          ) : (
-            <div className="flex gap-2">
-              <input
-                type="tel"
-                value={customPhone}
-                onChange={(e) => setCustomPhone(e.target.value)}
-                placeholder="10 dígitos (ej. 5512345678)"
-                className="h-11 flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 font-mono text-xs text-white focus:border-emerald-500 focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={() => handleSendWhatsApp(customPhone)}
-                className="flex h-11 items-center justify-center gap-1 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-500"
-              >
-                <Send className="h-3.5 w-3.5" />
-                <span>Enviar</span>
-              </button>
-            </div>
-          )}
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[44px] flex-1 rounded-2xl bg-indigo-600 text-xs font-bold text-white hover:bg-indigo-500"
+            >
+              Nueva Venta
+            </button>
+          </div>
         </div>
       </div>
     </div>

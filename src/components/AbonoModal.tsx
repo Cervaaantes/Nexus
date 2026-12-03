@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   CreditCard,
   Landmark,
-  MessageCircle,
   X,
 } from 'lucide-react';
 import type { BusinessId, Customer } from '../types/pos';
@@ -13,10 +12,12 @@ import {
   formatCurrency,
   openWhatsAppUrl,
 } from '../utils/posHelpers';
+import { WhatsAppSendBlock } from './WhatsAppSendBlock';
 
 export type AbonoPaymentMethod = 'Efectivo' | 'Tarjeta' | 'Transferencia';
 
 export interface AbonoReceiptInfo {
+  customerId?: string;
   customerName: string;
   customerPhone?: string;
   paymentMethod: AbonoPaymentMethod;
@@ -35,6 +36,7 @@ interface AbonoModalProps {
     amount: number;
     paymentMethod: AbonoPaymentMethod;
   }) => Promise<AbonoReceiptInfo | null>;
+  onSaveCustomerPhone?: (customerId: string, phone: string) => Promise<void>;
 }
 
 const ABONO_METHODS: Array<{
@@ -53,6 +55,7 @@ export const AbonoModal: React.FC<AbonoModalProps> = ({
   busy,
   onClose,
   onConfirm,
+  onSaveCustomerPhone,
 }) => {
   const [amountInput, setAmountInput] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<AbonoPaymentMethod>('Efectivo');
@@ -90,7 +93,7 @@ export const AbonoModal: React.FC<AbonoModalProps> = ({
     }
   };
 
-  const handleSendWhatsApp = () => {
+  const handleSendWhatsApp = (phoneToUse?: string | null) => {
     if (!receipt) return;
     const msg = buildAbonoWhatsAppMessage({
       customerName: receipt.customerName,
@@ -101,7 +104,14 @@ export const AbonoModal: React.FC<AbonoModalProps> = ({
       newDebt: receipt.newDebt,
       fecha: receipt.fecha,
     });
-    openWhatsAppUrl(msg, receipt.customerPhone);
+    openWhatsAppUrl(msg, phoneToUse);
+  };
+
+  const handleSavePhoneFromReceipt = async (custId: string, phone: string) => {
+    setReceipt((prev) => (prev ? { ...prev, customerPhone: phone } : prev));
+    if (onSaveCustomerPhone) {
+      await onSaveCustomerPhone(custId, phone);
+    }
   };
 
   if (receipt) {
@@ -160,15 +170,18 @@ export const AbonoModal: React.FC<AbonoModalProps> = ({
             </div>
           </div>
 
-          <div className="space-y-2">
-            <button
-              type="button"
-              onClick={handleSendWhatsApp}
-              className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 text-xs font-bold text-white transition-colors hover:bg-emerald-500"
-            >
-              <MessageCircle className="h-4 w-4" />
-              <span>Enviar Comprobante por WhatsApp</span>
-            </button>
+          <div className="space-y-2.5">
+            <WhatsAppSendBlock
+              customerId={receipt.customerId}
+              customerName={receipt.customerName}
+              savedPhone={receipt.customerPhone}
+              primaryLabel="Enviar Comprobante por WhatsApp"
+              onSend={handleSendWhatsApp}
+              onSaveCustomerPhone={
+                onSaveCustomerPhone ? handleSavePhoneFromReceipt : undefined
+              }
+              resetKey={`${receipt.customerId || ''}-${receipt.fecha}`}
+            />
             <button
               type="button"
               onClick={handleClose}

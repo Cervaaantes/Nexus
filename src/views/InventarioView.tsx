@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
   Download,
   Infinity as InfinityIcon,
   MapPin,
+  Package,
   Pencil,
   Plus,
   Tags,
@@ -23,6 +24,7 @@ import {
   computePepsDeduction,
   exportInventoryCSV,
   formatCurrency,
+  formatQtyLabel,
   getCostPrice,
   getEarliestDate,
   getEffectiveStock,
@@ -33,10 +35,13 @@ import {
   isItemPrepared,
   isItemUnlimited,
   normalizeTxt,
+  parseFlexibleDate,
 } from '../utils/posHelpers';
+import { ActionMenu } from '../components/ActionMenu';
 import { DateMonthBar } from '../components/DateMonthBar';
 import { ProductAutocomplete } from '../components/ProductAutocomplete';
 import { SearchBar } from '../components/SearchBar';
+import { useStickyOffset } from '../hooks/useStickyOffset';
 
 interface InventarioViewProps {
   business: BusinessId;
@@ -54,6 +59,7 @@ interface InventarioViewProps {
   onOpenManageLocations: () => void;
   onOpenTransferStock: (product?: Product) => void;
   onOpenProductModal: (productId?: string) => void;
+  onDeleteProduct?: (productId: string) => void;
   onSaveLoteExisting: (params: {
     productId: string;
     qty: number;
@@ -103,6 +109,7 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
   onOpenManageLocations,
   onOpenTransferStock,
   onOpenProductModal,
+  onDeleteProduct,
   onSaveLoteExisting,
   onSaveLoteNewProduct,
   onOpenEditEntrada,
@@ -114,6 +121,16 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
   const [prodSearch, setProdSearch] = useState('');
   const [prodCatFilter, setProdCatFilter] = useState('Todas');
   const [prodLocFilter, setProdLocFilter] = useState('Todas');
+  const { stickyRef, stickyHeight } = useStickyOffset([activeSubTab]);
+
+  useEffect(() => {
+    if (
+      prodCatFilter !== 'Todas' &&
+      !categories.some((c) => normalizeTxt(c) === normalizeTxt(prodCatFilter))
+    ) {
+      setProdCatFilter('Todas');
+    }
+  }, [prodCatFilter, categories]);
 
   // Entradas form & filters
   const [isNewProdMode, setIsNewProdMode] = useState(false);
@@ -377,7 +394,8 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
     const q = normalizeTxt(gastosSearch.trim());
     return expenses
       .filter((g) => {
-        const dt = new Date(g.fecha);
+        const dt = parseFlexibleDate(g.fecha);
+        if (!dt) return false;
         const matchDate = gastosDate
           ? getLocalDateKey(dt) === gastosDate
           : dt.getMonth() === gastosMonth.getMonth() &&
@@ -391,9 +409,21 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
         if (!matchCat) return false;
 
         if (!q) return true;
-        return normalizeTxt(g.concepto).includes(q) || normalizeTxt(cat).includes(q);
+        const qtyTxt =
+          g.cantidad && g.cantidad > 0
+            ? `${formatQtyLabel(g.cantidad)} ${g.unidad || 'pz'}`
+            : '';
+        return (
+          normalizeTxt(g.concepto).includes(q) ||
+          normalizeTxt(cat).includes(q) ||
+          normalizeTxt(qtyTxt).includes(q)
+        );
       })
-      .sort((a, b) => new Date(b.fecha).getTime() - new Date(a.fecha).getTime());
+      .sort(
+        (a, b) =>
+          (parseFlexibleDate(b.fecha)?.getTime() || 0) -
+          (parseFlexibleDate(a.fecha)?.getTime() || 0)
+      );
   }, [expenses, gastosSearch, gastosCatFilter, gastosDate, gastosMonth]);
 
   const totalExpenses = useMemo(
@@ -413,8 +443,8 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
     filteredExpenses.forEach((g) => {
       const dateKey = getLocalDateKey(g.fecha) || 'sin-fecha';
       if (!map[dateKey]) {
-        const dt = new Date(g.fecha);
-        const dateLabel = Number.isNaN(dt.getTime())
+        const dt = parseFlexibleDate(g.fecha);
+        const dateLabel = !dt
           ? dateKey
           : dt.toLocaleDateString('es-MX', {
               weekday: 'short',
@@ -537,17 +567,87 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
 
   return (
     <section className="flex-1 space-y-4 overflow-y-auto p-3 sm:p-6">
-      <div className="flex flex-col justify-between gap-3 border-b border-slate-800 pb-3 sm:flex-row sm:items-center">
-        <h2 className="font-display text-lg font-bold text-white sm:text-xl">Inventarios</h2>
-        <div className="flex gap-1 overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900 p-1">
+      {/* Scrollable Page Title & Secondary Tools */}
+      <div className="flex flex-col justify-between gap-2.5 sm:flex-row sm:items-center">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-indigo-500/25 bg-indigo-600/15 text-indigo-400">
+            <Package className="h-5 w-5" />
+          </div>
+          <div>
+            <h2 className="font-display text-lg font-bold tracking-tight text-white sm:text-xl">
+              Inventarios
+            </h2>
+            <p className="text-xs text-slate-400">
+              {products.length} {products.length === 1 ? 'producto' : 'productos'} ·{' '}
+              <span className="font-mono font-bold text-indigo-400 tabular-nums">
+                {locationTotals.totalPieces}
+              </span>{' '}
+              pzs en sistema
+            </p>
+          </div>
+        </div>
+
+        {activeSubTab === 'prodList' && (
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={onOpenManageLocations}
+              className="nexus-header-chip flex h-9 items-center gap-1.5 rounded-xl border border-white/[0.08] bg-slate-900/90 px-3 text-xs font-semibold text-cyan-300 transition-colors hover:border-cyan-400/40 hover:bg-slate-800/80 whitespace-nowrap sm:h-10"
+            >
+              <MapPin className="h-3.5 w-3.5" />
+              <span>Ubicaciones</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenTransferStock()}
+              className="nexus-header-chip flex h-9 items-center gap-1.5 rounded-xl border border-cyan-500/25 bg-cyan-500/[0.08] px-3 text-xs font-semibold text-cyan-200 transition-colors hover:border-cyan-400/45 hover:bg-cyan-500/[0.14] whitespace-nowrap sm:h-10"
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5" />
+              <span>Mover</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenManageCategories}
+              className="nexus-header-chip flex h-9 items-center gap-1.5 rounded-xl border border-white/[0.08] bg-slate-900/90 px-3 text-xs font-semibold text-slate-200 transition-colors hover:border-indigo-400/40 hover:bg-slate-800/80 whitespace-nowrap sm:h-10"
+            >
+              <Tags className="h-3.5 w-3.5 text-indigo-400" />
+              <span>Categorías</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => exportInventoryCSV(products, business)}
+              className="nexus-header-chip flex h-9 items-center gap-1.5 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.08] px-3 text-xs font-semibold text-emerald-300 transition-colors hover:border-emerald-400/45 hover:bg-emerald-500/[0.14] whitespace-nowrap sm:h-10"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>CSV</span>
+            </button>
+          </div>
+        )}
+
+        {activeSubTab === 'gastos' && (
+          <div className="text-xs text-slate-400">
+            Total del período:{' '}
+            <span className="font-mono text-sm font-bold text-rose-400 tabular-nums">
+              {formatCurrency(totalExpenses)}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Sticky Indispensable Navigation & Search Bar */}
+      <div
+        ref={stickyRef}
+        className="nexus-sticky-bar sticky top-0 z-20 -mx-3 flex flex-col gap-2 px-3 py-2.5 sm:-mx-6 sm:px-6 xl:flex-row xl:items-center xl:justify-between"
+      >
+        <div className="no-scrollbar flex shrink-0 gap-1 overflow-x-auto rounded-xl border border-white/[0.08] bg-slate-900/90 p-1">
           {subTabs.map((st) => (
             <button
               key={st.id}
               type="button"
               onClick={() => onChangeSubTab(st.id)}
-              className={`min-h-[38px] rounded-xl px-3.5 text-xs font-bold transition-colors whitespace-nowrap ${
+              className={`min-h-[34px] rounded-lg px-3 text-xs font-semibold transition-all whitespace-nowrap sm:px-3.5 ${
                 activeSubTab === st.id
-                  ? 'bg-indigo-600 text-white'
+                  ? 'btn-premium-indigo font-bold text-white shadow-sm'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
@@ -555,117 +655,115 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
             </button>
           ))}
         </div>
+
+        {activeSubTab === 'prodList' && (
+          <div className="flex flex-1 items-center gap-1.5 sm:gap-2 xl:justify-end">
+            <SearchBar
+              value={prodSearch}
+              onChange={setProdSearch}
+              placeholder="Buscar producto o código..."
+              className="min-w-0 flex-1 sm:max-w-xs"
+            />
+            <select
+              value={prodCatFilter}
+              onChange={(e) => setProdCatFilter(e.target.value)}
+              className="hidden h-10 rounded-xl border border-white/[0.08] bg-slate-900/90 px-3 text-xs font-semibold text-slate-200 transition-colors focus:border-indigo-500 focus:outline-none sm:block sm:h-11"
+            >
+              <option value="Todas">Cat: Todas</option>
+              {categories.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => onToggleLowStockFilter(!lowStockFilter)}
+              className={`flex h-10 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors whitespace-nowrap sm:h-11 sm:px-3.5 ${
+                lowStockFilter
+                  ? 'border-rose-500 bg-rose-600 text-white shadow-sm'
+                  : 'border-rose-500/25 bg-slate-900/90 text-rose-400 hover:border-rose-500/45 hover:bg-rose-500/10'
+              }`}
+            >
+              <AlertTriangle className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">A Surtir</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenProductModal()}
+              className="btn-premium-indigo flex h-10 shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold text-white whitespace-nowrap sm:h-11 sm:px-4"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Producto</span>
+            </button>
+          </div>
+        )}
+
+        {activeSubTab === 'gastos' && (
+          <div className="flex flex-1 items-center gap-2 xl:justify-end">
+            <SearchBar
+              value={gastosSearch}
+              onChange={setGastosSearch}
+              placeholder="Buscar gasto..."
+              className="min-w-0 flex-1 sm:max-w-xs"
+            />
+            <button
+              type="button"
+              onClick={() => onOpenExpenseModal()}
+              className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 text-xs font-bold text-white transition-colors hover:bg-rose-500 whitespace-nowrap sm:h-11 sm:px-4"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Gasto</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* SUBTAB 1: PRODUCTOS */}
       {activeSubTab === 'prodList' && (
         <div className="space-y-4">
-          <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex flex-wrap items-center gap-2">
-              <SearchBar
-                value={prodSearch}
-                onChange={setProdSearch}
-                placeholder="Buscar producto o código..."
-                className="w-full sm:w-64"
-              />
-              <select
-                value={prodCatFilter}
-                onChange={(e) => setProdCatFilter(e.target.value)}
-                className="h-11 rounded-2xl border border-slate-800 bg-slate-900 px-3 text-xs font-semibold text-slate-200 focus:border-indigo-500 focus:outline-none"
-              >
-                <option value="Todas">Cat: Todas</option>
-                {categories.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={() => onToggleLowStockFilter(!lowStockFilter)}
-                className={`flex h-11 items-center gap-1.5 rounded-2xl border px-3.5 text-xs font-bold transition-colors whitespace-nowrap ${
-                  lowStockFilter
-                    ? 'border-rose-500 bg-rose-600 text-white'
-                    : 'border-rose-500/30 bg-slate-900 text-rose-400 hover:bg-rose-500/10'
-                }`}
-              >
-                <AlertTriangle className="h-3.5 w-3.5" />
-                <span>A Surtir</span>
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={onOpenManageLocations}
-                className="flex h-11 items-center gap-1.5 rounded-2xl border border-cyan-500/35 bg-slate-900 px-3 text-xs font-bold text-cyan-300 hover:bg-slate-800 whitespace-nowrap"
-              >
-                <MapPin className="h-3.5 w-3.5" />
-                <span>Ubicaciones</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenTransferStock()}
-                className="flex h-11 items-center gap-1.5 rounded-2xl border border-cyan-500/35 bg-cyan-950/50 px-3 text-xs font-bold text-cyan-200 hover:bg-cyan-900/50 whitespace-nowrap"
-              >
-                <ArrowLeftRight className="h-3.5 w-3.5" />
-                <span>Mover</span>
-              </button>
-              <button
-                type="button"
-                onClick={onOpenManageCategories}
-                className="flex h-11 items-center gap-1.5 rounded-2xl border border-slate-700 bg-slate-900 px-3 text-xs font-bold text-slate-200 hover:bg-slate-800 whitespace-nowrap"
-              >
-                <Tags className="h-3.5 w-3.5 text-indigo-400" />
-                <span>Categorías</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => exportInventoryCSV(products, business)}
-                className="flex h-11 items-center gap-1.5 rounded-2xl border border-emerald-500/40 bg-emerald-950/60 px-3 text-xs font-bold text-emerald-300 hover:bg-emerald-900/60 whitespace-nowrap"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span>CSV</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenProductModal()}
-                className="flex h-11 items-center gap-1.5 rounded-2xl bg-indigo-600 px-4 text-xs font-bold text-white hover:bg-indigo-500 whitespace-nowrap"
-              >
-                <Plus className="h-4 w-4" />
-                <span>Producto</span>
-              </button>
-            </div>
+          <div className="sm:hidden">
+            <select
+              value={prodCatFilter}
+              onChange={(e) => setProdCatFilter(e.target.value)}
+              className="h-10 w-full rounded-2xl border border-slate-800 bg-slate-900 px-3 text-xs font-semibold text-slate-200 focus:border-indigo-500 focus:outline-none"
+            >
+              <option value="Todas">Categoría: Todas</option>
+              {categories.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
           </div>
 
-          {/* Stock by Location Filter Strip */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+          {/* Stock by Location Segmented Strip */}
+          <div className="no-scrollbar inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-white/[0.08] bg-slate-900/85 p-1">
             <button
               type="button"
               onClick={() => setProdLocFilter('Todas')}
-              className={`flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors ${
+              className={`flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-all whitespace-nowrap ${
                 prodLocFilter === 'Todas'
-                  ? 'border-cyan-500 bg-cyan-500/20 text-cyan-200'
-                  : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-white'
+                  ? 'bg-cyan-500/20 font-bold text-cyan-200 ring-1 ring-cyan-500/35'
+                  : 'text-slate-400 hover:bg-white/[0.04] hover:text-white'
               }`}
             >
               <span>Todas</span>
-              <span className="font-mono text-[11px] tabular-nums">({locationTotals.totalPieces})</span>
+              <span className="text-[11px] opacity-80 tabular-nums">{locationTotals.totalPieces}</span>
             </button>
             {storageLocations.map((loc) => (
               <button
                 key={loc}
                 type="button"
                 onClick={() => setProdLocFilter(loc)}
-                className={`flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                className={`flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-all whitespace-nowrap ${
                   prodLocFilter === loc
-                    ? 'border-cyan-500 bg-cyan-500/20 font-bold text-cyan-200'
-                    : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-700'
+                    ? 'bg-cyan-500/20 font-bold text-cyan-200 ring-1 ring-cyan-500/35'
+                    : 'text-slate-300 hover:bg-white/[0.04] hover:text-white'
                 }`}
               >
-                <MapPin className="h-3 w-3 text-cyan-400" />
                 <span>{loc}</span>
-                <span className="font-mono text-[11px] text-cyan-300 tabular-nums">
+                <span className="text-[11px] text-cyan-400 tabular-nums">
                   {locationTotals.counts[loc] || 0}
                 </span>
               </button>
@@ -674,14 +772,14 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
               <button
                 type="button"
                 onClick={() => setProdLocFilter('__unassigned__')}
-                className={`flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                className={`flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-all whitespace-nowrap ${
                   prodLocFilter === '__unassigned__'
-                    ? 'border-amber-500 bg-amber-500/20 font-bold text-amber-200'
-                    : 'border-amber-500/30 bg-slate-900 text-amber-300 hover:border-amber-500/50'
+                    ? 'bg-amber-500/20 font-bold text-amber-200 ring-1 ring-amber-500/35'
+                    : 'text-amber-300/90 hover:bg-amber-500/10'
                 }`}
               >
                 <span>Sin ubicar</span>
-                <span className="font-mono text-[11px] tabular-nums">
+                <span className="text-[11px] opacity-90 tabular-nums">
                   {locationTotals.unassignedTotal}
                 </span>
               </button>
@@ -709,65 +807,85 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                   return (
                     <div
                       key={p.id}
-                      className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-900 p-3.5"
+                      className="surface-card flex items-center justify-between gap-2 rounded-2xl border border-white/[0.07] bg-slate-900/90 p-3.5"
                     >
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-bold text-white">{p.nombre}</p>
+                        <p className="truncate font-display text-sm font-semibold text-white">
+                          {p.nombre}
+                        </p>
                         <p className="mt-0.5 text-xs text-slate-400">
                           {p.categoria || 'General'} ·{' '}
                           {combo ? (
-                            <span className="font-mono font-bold text-indigo-400 tabular-nums">
+                            <span className="font-semibold text-indigo-400 tabular-nums">
                               Combo ({p.comboItems?.length || 0} arts.) · {effStock} disp.
                             </span>
                           ) : unlim ? (
                             <span className="font-semibold text-amber-400">Ilimitado</span>
                           ) : (
-                            <span className={`font-mono font-bold tabular-nums ${low ? 'text-rose-400' : 'text-slate-200'}`}>
+                            <span className={`font-medium tabular-nums ${low ? 'font-semibold text-rose-400' : 'text-slate-200'}`}>
                               {p.stockTotal || 0} pzs (mín {p.stockMinimo || 5})
                             </span>
                           )}
                         </p>
                         {bd && (activeLocEntries.length > 0 || bd.unassigned > 0) && (
-                          <div className="mt-1.5 flex flex-wrap gap-1">
-                            {activeLocEntries.map(([locName, locQty]) => (
-                              <span
-                                key={locName}
-                                className="rounded-lg border border-cyan-500/20 bg-cyan-950/35 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-200"
-                              >
-                                {locName}:{' '}
-                                <span className="font-mono font-bold tabular-nums">{locQty}</span>
-                              </span>
+                          <p className="mt-1 text-[11px] text-slate-400 tabular-nums">
+                            {activeLocEntries.map(([locName, locQty], idx) => (
+                              <React.Fragment key={locName}>
+                                {idx > 0 && <span className="mx-1 text-slate-600">·</span>}
+                                <span className="text-cyan-400/90">
+                                  {locName}: <span className="font-semibold">{locQty}</span>
+                                </span>
+                              </React.Fragment>
                             ))}
                             {bd.unassigned > 0 && (
-                              <span className="rounded-lg border border-amber-500/25 bg-amber-950/30 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
-                                Sin ubicar: <span className="font-mono font-bold">{bd.unassigned}</span>
-                              </span>
+                              <>
+                                {activeLocEntries.length > 0 && (
+                                  <span className="mx-1 text-slate-600">·</span>
+                                )}
+                                <span className="text-amber-400/90">
+                                  Sin ubicar: <span className="font-semibold">{bd.unassigned}</span>
+                                </span>
+                              </>
                             )}
-                          </div>
+                          </p>
                         )}
                       </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <span className="font-mono text-sm font-bold text-indigo-400 tabular-nums">
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="font-display text-sm font-bold tracking-tight text-indigo-400 tabular-nums">
                           {formatCurrency(getSalePrice(p))}
                         </span>
-                        {!unlim && !combo && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenTransferStock(p)}
-                            aria-label="Mover entre ubicaciones"
-                            className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-800 text-cyan-300 hover:bg-slate-700"
-                          >
-                            <ArrowLeftRight className="h-4 w-4" />
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => onOpenProductModal(p.id)}
-                          aria-label="Editar producto"
-                          className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-800 text-indigo-400 hover:bg-slate-700"
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </button>
+                        <ActionMenu
+                          size="md"
+                          ariaLabel={`Opciones de ${p.nombre}`}
+                          items={[
+                            {
+                              label: 'Editar',
+                              icon: <Pencil className="h-3.5 w-3.5" />,
+                              onClick: () => onOpenProductModal(p.id),
+                              tone: 'indigo',
+                            },
+                            ...(!unlim && !combo
+                              ? [
+                                  {
+                                    label: 'Mover ubicación',
+                                    icon: <ArrowLeftRight className="h-3.5 w-3.5" />,
+                                    onClick: () => onOpenTransferStock(p),
+                                    tone: 'cyan' as const,
+                                  },
+                                ]
+                              : []),
+                            ...(onDeleteProduct
+                              ? [
+                                  {
+                                    label: 'Eliminar',
+                                    icon: <Trash2 className="h-3.5 w-3.5" />,
+                                    onClick: () => onDeleteProduct(p.id),
+                                    tone: 'danger' as const,
+                                  },
+                                ]
+                              : []),
+                          ]}
+                        />
                       </div>
                     </div>
                   );
@@ -775,18 +893,21 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
               </div>
 
               {/* Desktop Table */}
-              <div className="hidden overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900 md:block">
+              <div className="surface-card hidden overflow-x-clip rounded-2xl border border-white/[0.08] bg-slate-900/90 md:block">
                 <table className="w-full text-left text-xs sm:text-sm">
-                  <thead className="border-b border-slate-800 bg-slate-950/60 text-xs text-slate-400">
+                  <thead
+                    style={{ top: stickyHeight }}
+                    className="nexus-sticky-thead sticky z-10 text-[11px] font-semibold uppercase tracking-wider text-slate-400"
+                  >
                     <tr>
-                      <th className="p-3">Producto / Categoría</th>
-                      <th className="p-3">Stock / Ubicaciones</th>
-                      <th className="p-3 text-right">Costo</th>
-                      <th className="p-3 text-right">Venta</th>
-                      <th className="p-3 text-center">Acciones</th>
+                      <th className="px-4 py-3">Producto / Categoría</th>
+                      <th className="px-4 py-3">Stock / Ubicaciones</th>
+                      <th className="px-4 py-3 text-right">Costo</th>
+                      <th className="px-4 py-3 text-right">Venta</th>
+                      <th className="px-4 py-3 text-center">Acciones</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800 text-slate-200">
+                  <tbody className="divide-y divide-white/[0.06] text-slate-200">
                     {filteredProducts.map((p) => {
                       const unlim = isItemUnlimited(p);
                       const combo = isItemCombo(p);
@@ -798,75 +919,101 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                         ? Object.entries(bd.byLocation).filter(([, q]) => q > 0)
                         : [];
                       return (
-                        <tr key={p.id} className="hover:bg-slate-800/40">
-                          <td className="p-3">
-                            <span className="block font-bold text-white">{p.nombre}</span>
+                        <tr key={p.id} className="transition-colors hover:bg-white/[0.025]">
+                          <td className="px-4 py-3.5">
+                            <span className="block font-display text-[13.5px] font-semibold text-white">
+                              {p.nombre}
+                            </span>
                             <span className="text-xs text-slate-400">
                               {p.categoria || 'General'}
                               {p.codigo ? ` · ${p.codigo}` : ''}
                             </span>
                           </td>
-                          <td className="p-3 font-mono text-xs tabular-nums">
+                          <td className="px-4 py-3.5 text-xs tabular-nums">
                             {combo ? (
-                              <span className="font-bold text-indigo-400">
+                              <span className="font-semibold text-indigo-400">
                                 Combo ({p.comboItems?.length || 0} arts.) · {effStock} disp.
                               </span>
                             ) : unlim ? (
-                              <span className="inline-flex items-center gap-1 font-bold text-amber-400">
+                              <span className="inline-flex items-center gap-1 font-semibold text-amber-400">
                                 <InfinityIcon className="h-3.5 w-3.5" /> Ilimitado
                               </span>
                             ) : (
                               <div>
-                                <span className={low ? 'font-bold text-rose-400' : 'text-slate-200'}>
+                                <span
+                                  className={
+                                    low
+                                      ? 'font-semibold text-rose-400'
+                                      : 'font-medium text-slate-200'
+                                  }
+                                >
                                   {p.stockTotal || 0} pzs (mín {p.stockMinimo || 5})
                                 </span>
                                 {bd && (activeLocEntries.length > 0 || bd.unassigned > 0) && (
-                                  <div className="mt-1 flex flex-wrap gap-1 font-sans">
-                                    {activeLocEntries.map(([locName, locQty]) => (
-                                      <span
-                                        key={locName}
-                                        className="rounded-md border border-cyan-500/20 bg-cyan-950/35 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-200"
-                                      >
-                                        {locName}: <span className="font-mono font-bold">{locQty}</span>
-                                      </span>
+                                  <p className="mt-0.5 text-[11px] text-slate-400">
+                                    {activeLocEntries.map(([locName, locQty], idx) => (
+                                      <React.Fragment key={locName}>
+                                        {idx > 0 && <span className="mx-1.5 text-slate-600">·</span>}
+                                        <span className="text-cyan-400/90">
+                                          {locName}: <span className="font-semibold">{locQty}</span>
+                                        </span>
+                                      </React.Fragment>
                                     ))}
                                     {bd.unassigned > 0 && (
-                                      <span className="rounded-md border border-amber-500/25 bg-amber-950/30 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
-                                        Sin ubicar: <span className="font-mono font-bold">{bd.unassigned}</span>
-                                      </span>
+                                      <>
+                                        {activeLocEntries.length > 0 && (
+                                          <span className="mx-1.5 text-slate-600">·</span>
+                                        )}
+                                        <span className="text-amber-400/90">
+                                          Sin ubicar:{' '}
+                                          <span className="font-semibold">{bd.unassigned}</span>
+                                        </span>
+                                      </>
                                     )}
-                                  </div>
+                                  </p>
                                 )}
                               </div>
                             )}
                           </td>
-                          <td className="p-3 text-right font-mono text-xs text-slate-400 tabular-nums">
+                          <td className="px-4 py-3.5 text-right text-xs font-medium text-slate-400 tabular-nums">
                             {formatCurrency(getCostPrice(p))}
                           </td>
-                          <td className="p-3 text-right font-mono font-bold text-indigo-400 tabular-nums">
+                          <td className="px-4 py-3.5 text-right font-display text-sm font-bold tracking-tight text-indigo-400 tabular-nums">
                             {formatCurrency(getSalePrice(p))}
                           </td>
-                          <td className="p-3 text-center">
-                            <div className="inline-flex items-center gap-1.5">
-                              {!unlim && !combo && (
-                                <button
-                                  type="button"
-                                  onClick={() => onOpenTransferStock(p)}
-                                  title="Mover entre ubicaciones"
-                                  className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-slate-800 text-cyan-300 hover:bg-slate-700"
-                                >
-                                  <ArrowLeftRight className="h-4 w-4" />
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => onOpenProductModal(p.id)}
-                                title="Editar producto"
-                                className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-slate-800 text-indigo-400 hover:bg-slate-700"
-                              >
-                                <Pencil className="h-4 w-4" />
-                              </button>
-                            </div>
+                          <td className="px-4 py-3.5 text-center">
+                            <ActionMenu
+                              size="sm"
+                              ariaLabel={`Opciones de ${p.nombre}`}
+                              items={[
+                                {
+                                  label: 'Editar',
+                                  icon: <Pencil className="h-3.5 w-3.5" />,
+                                  onClick: () => onOpenProductModal(p.id),
+                                  tone: 'indigo',
+                                },
+                                ...(!unlim && !combo
+                                  ? [
+                                      {
+                                        label: 'Mover ubicación',
+                                        icon: <ArrowLeftRight className="h-3.5 w-3.5" />,
+                                        onClick: () => onOpenTransferStock(p),
+                                        tone: 'cyan' as const,
+                                      },
+                                    ]
+                                  : []),
+                                ...(onDeleteProduct
+                                  ? [
+                                      {
+                                        label: 'Eliminar',
+                                        icon: <Trash2 className="h-3.5 w-3.5" />,
+                                        onClick: () => onDeleteProduct(p.id),
+                                        tone: 'danger' as const,
+                                      },
+                                    ]
+                                  : []),
+                              ]}
+                            />
                           </td>
                         </tr>
                       );
@@ -1177,13 +1324,18 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                                 <span className="font-mono text-sm font-bold text-indigo-400 tabular-nums">
                                   {formatCurrency(inv)}
                                 </span>
-                                <button
-                                  type="button"
-                                  onClick={() => onOpenEditEntrada(e)}
-                                  className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-800 text-indigo-400"
-                                >
-                                  <Pencil className="h-3.5 w-3.5" />
-                                </button>
+                                <ActionMenu
+                                  size="sm"
+                                  ariaLabel={`Opciones de ${e.productoNombre}`}
+                                  items={[
+                                    {
+                                      label: 'Editar lote',
+                                      icon: <Pencil className="h-3.5 w-3.5" />,
+                                      onClick: () => onOpenEditEntrada(e),
+                                      tone: 'indigo',
+                                    },
+                                  ]}
+                                />
                               </div>
                             </div>
                           );
@@ -1213,16 +1365,19 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                 </div>
 
                 {/* Desktop Table with Daily Subtotals & Grand Total Footer */}
-                <div className="hidden overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900 md:block">
+                <div className="surface-card hidden overflow-x-clip rounded-2xl border border-slate-800 bg-slate-900 md:block">
                   <table className="w-full text-left text-xs">
-                    <thead className="border-b border-slate-800 bg-slate-950/60 text-slate-400">
+                    <thead
+                      style={{ top: stickyHeight }}
+                      className="nexus-sticky-thead sticky z-10 text-slate-400"
+                    >
                       <tr>
                         <th className="p-3">Hora</th>
                         <th className="p-3">Producto</th>
                         <th className="p-3 text-center">Ingreso / Restante PEPS</th>
                         <th className="p-3 text-right">Costo</th>
                         <th className="p-3 text-right">Inversión</th>
-                        <th className="p-3 text-center">Editar</th>
+                        <th className="p-3 text-center">Acciones</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-800 text-slate-200">
@@ -1248,11 +1403,11 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                                     minute: '2-digit',
                                   })}
                                 </td>
-                                <td className="p-3 font-bold text-white">
+                                <td className="p-3 font-display text-[13px] font-semibold text-white">
                                   <span>{e.productoNombre}</span>
                                   {e.ubicacion && (
-                                    <span className="ml-2 rounded-md border border-cyan-500/25 bg-cyan-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-200">
-                                      {e.ubicacion}
+                                    <span className="ml-2 text-[11px] font-medium text-cyan-400/90">
+                                      · {e.ubicacion}
                                     </span>
                                   )}
                                 </td>
@@ -1270,13 +1425,18 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                                   {formatCurrency(inv)}
                                 </td>
                                 <td className="p-3 text-center">
-                                  <button
-                                    type="button"
-                                    onClick={() => onOpenEditEntrada(e)}
-                                    className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-slate-800 text-indigo-400 hover:bg-slate-700"
-                                  >
-                                    <Pencil className="h-3.5 w-3.5" />
-                                  </button>
+                                  <ActionMenu
+                                    size="sm"
+                                    ariaLabel={`Opciones de ${e.productoNombre}`}
+                                    items={[
+                                      {
+                                        label: 'Editar lote',
+                                        icon: <Pencil className="h-3.5 w-3.5" />,
+                                        onClick: () => onOpenEditEntrada(e),
+                                        tone: 'indigo',
+                                      },
+                                    ]}
+                                  />
                                 </td>
                               </tr>
                             );
@@ -1587,9 +1747,12 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                 </div>
 
                 {/* Desktop Table with Daily Subtotals & Grand Total Footer */}
-                <div className="hidden overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900 md:block">
+                <div className="surface-card hidden overflow-x-clip rounded-2xl border border-slate-800 bg-slate-900 md:block">
                   <table className="w-full text-left text-xs">
-                    <thead className="border-b border-slate-800 bg-slate-950/60 text-slate-400">
+                    <thead
+                      style={{ top: stickyHeight }}
+                      className="nexus-sticky-thead sticky z-10 text-slate-400"
+                    >
                       <tr>
                         <th className="p-3">Hora</th>
                         <th className="p-3">Producto</th>
@@ -1678,54 +1841,28 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
       {/* SUBTAB 4: GASTOS (WITH INSUMOS + MONTH/CATEGORY FILTERS) */}
       {activeSubTab === 'gastos' && (
         <div className="space-y-4">
-          <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex flex-wrap items-center gap-2">
-              <SearchBar
-                value={gastosSearch}
-                onChange={setGastosSearch}
-                placeholder="Buscar gasto..."
-                className="w-full sm:w-56"
-              />
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={gastosCatFilter}
+              onChange={(e) => setGastosCatFilter(e.target.value)}
+              className="h-10 rounded-2xl border border-slate-800 bg-slate-900 px-3 text-xs font-semibold text-slate-200 focus:border-rose-500 focus:outline-none sm:h-11"
+            >
+              <option value="Todas">Cat: Todas</option>
+              {EXPENSE_CATEGORIES.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
 
-              <select
-                value={gastosCatFilter}
-                onChange={(e) => setGastosCatFilter(e.target.value)}
-                className="h-11 rounded-2xl border border-slate-800 bg-slate-900 px-3 text-xs font-semibold text-slate-200 focus:border-rose-500 focus:outline-none"
-              >
-                <option value="Todas">Cat: Todas</option>
-                {EXPENSE_CATEGORIES.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
-
-              <DateMonthBar
-                monthDate={gastosMonth}
-                exactDate={gastosDate}
-                minDate={firstGastoDate}
-                onChangeMonth={setGastosMonth}
-                onChangeExactDate={setGastosDate}
-                accent="rose"
-              />
-            </div>
-
-            <div className="flex items-center justify-between gap-3">
-              <div className="text-xs text-slate-400">
-                Total:{' '}
-                <span className="font-mono text-sm font-bold text-rose-400 tabular-nums">
-                  {formatCurrency(totalExpenses)}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => onOpenExpenseModal()}
-                className="flex h-11 items-center gap-1.5 rounded-2xl bg-rose-600 px-4 text-xs font-bold text-white transition-colors hover:bg-rose-500 whitespace-nowrap"
-              >
-                <Plus className="h-4 w-4" />
-                <span>Gasto</span>
-              </button>
-            </div>
+            <DateMonthBar
+              monthDate={gastosMonth}
+              exactDate={gastosDate}
+              minDate={firstGastoDate}
+              onChangeMonth={setGastosMonth}
+              onChangeExactDate={setGastosDate}
+              accent="rose"
+            />
           </div>
 
           {expensesByDay.length === 0 ? (
@@ -1751,42 +1888,68 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                       </span>
                     </div>
                     <div className="divide-y divide-slate-800">
-                      {grp.items.map((g) => (
-                        <div
-                          key={g.id}
-                          className="flex items-center justify-between gap-2 p-3"
-                        >
-                          <div className="min-w-0 flex-1 pr-2">
-                            <p className="truncate text-sm font-bold text-white">{g.concepto}</p>
-                            <p className="mt-0.5 text-xs text-slate-400">
-                              {g.categoria || 'Otros'} ·{' '}
-                              {new Date(g.fecha).toLocaleTimeString('es-MX', {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
-                            </p>
+                      {grp.items.map((g) => {
+                        const qtyNum = Number(g.cantidad || 0);
+                        const hasQty = qtyNum > 0;
+                        const unitLabel = String(g.unidad || 'pz').toUpperCase();
+                        const unitCost = hasQty ? Number(g.monto || 0) / qtyNum : 0;
+                        const parsedDt = parseFlexibleDate(g.fecha);
+                        return (
+                          <div
+                            key={g.id}
+                            className="flex items-center justify-between gap-2 p-3"
+                          >
+                            <div className="min-w-0 flex-1 pr-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <p className="truncate text-sm font-bold text-white">{g.concepto}</p>
+                                {hasQty && (
+                                  <span className="rounded-md border border-slate-700 bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-200">
+                                    {formatQtyLabel(qtyNum)} {unitLabel}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-0.5 text-xs text-slate-400">
+                                {g.categoria || 'Otros'} ·{' '}
+                                {parsedDt
+                                  ? parsedDt.toLocaleTimeString('es-MX', {
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                    })
+                                  : '--:--'}
+                                {hasQty && (
+                                  <span className="text-slate-500">
+                                    {' '}
+                                    · {formatCurrency(unitCost)}/{unitLabel}
+                                  </span>
+                                )}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-sm font-bold text-rose-400 tabular-nums">
+                                {formatCurrency(g.monto)}
+                              </span>
+                              <ActionMenu
+                                size="sm"
+                                ariaLabel={`Opciones de ${g.concepto}`}
+                                items={[
+                                  {
+                                    label: 'Editar',
+                                    icon: <Pencil className="h-3.5 w-3.5" />,
+                                    onClick: () => onOpenExpenseModal(g),
+                                    tone: 'indigo',
+                                  },
+                                  {
+                                    label: 'Eliminar',
+                                    icon: <Trash2 className="h-3.5 w-3.5" />,
+                                    onClick: () => onDeleteExpense(g),
+                                    tone: 'danger',
+                                  },
+                                ]}
+                              />
+                            </div>
                           </div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono text-sm font-bold text-rose-400 tabular-nums">
-                              {formatCurrency(g.monto)}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => onOpenExpenseModal(g)}
-                              className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-800 text-indigo-400"
-                            >
-                              <Pencil className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onDeleteExpense(g)}
-                              className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-800 text-rose-400"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                     <div className="flex items-center justify-between border-t border-rose-500/20 bg-rose-950/20 px-3.5 py-2 text-xs">
                       <span className="font-semibold text-slate-300">Subtotal del día</span>
@@ -1813,13 +1976,17 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
               </div>
 
               {/* Desktop Table with Daily Subtotals & Grand Total Footer */}
-              <div className="hidden overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900 md:block">
+              <div className="surface-card hidden overflow-x-clip rounded-2xl border border-slate-800 bg-slate-900 md:block">
                 <table className="w-full text-left text-xs sm:text-sm">
-                  <thead className="border-b border-slate-800 bg-slate-950/60 text-xs text-slate-400">
+                  <thead
+                    style={{ top: stickyHeight }}
+                    className="nexus-sticky-thead sticky z-10 text-xs text-slate-400"
+                  >
                     <tr>
                       <th className="p-3">Hora</th>
                       <th className="p-3">Categoría</th>
                       <th className="p-3">Concepto</th>
+                      <th className="p-3 text-right">Cant. / Unidad</th>
                       <th className="p-3 text-right">Monto</th>
                       <th className="p-3 text-center">Acciones</th>
                     </tr>
@@ -1828,47 +1995,72 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                     {expensesByDay.map((grp) => (
                       <React.Fragment key={grp.dateKey}>
                         <tr className="bg-slate-950/85">
-                          <td colSpan={5} className="px-3 py-2 text-xs font-bold capitalize text-rose-300">
+                          <td colSpan={6} className="px-3 py-2 text-xs font-bold capitalize text-rose-300">
                             Fecha: {grp.dateLabel}
                           </td>
                         </tr>
-                        {grp.items.map((g) => (
-                          <tr key={g.id} className="hover:bg-slate-800/40">
-                            <td className="p-3 font-mono text-xs text-slate-400 tabular-nums">
-                              {new Date(g.fecha).toLocaleTimeString('es-MX', {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
-                            </td>
-                            <td className="p-3 text-xs font-semibold text-indigo-300">
-                              {g.categoria || 'Otros'}
-                            </td>
-                            <td className="p-3 font-bold text-white">{g.concepto}</td>
-                            <td className="p-3 text-right font-mono font-bold text-rose-400 tabular-nums">
-                              {formatCurrency(g.monto)}
-                            </td>
-                            <td className="p-3">
-                              <div className="flex items-center justify-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => onOpenExpenseModal(g)}
-                                  className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-800 text-indigo-400 hover:bg-slate-700"
-                                >
-                                  <Pencil className="h-3.5 w-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onDeleteExpense(g)}
-                                  className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-800 text-rose-400 hover:bg-slate-700"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
+                        {grp.items.map((g) => {
+                          const qtyNum = Number(g.cantidad || 0);
+                          const hasQty = qtyNum > 0;
+                          const unitLabel = String(g.unidad || 'pz').toUpperCase();
+                          const unitCost = hasQty ? Number(g.monto || 0) / qtyNum : 0;
+                          const parsedDt = parseFlexibleDate(g.fecha);
+                          return (
+                            <tr key={g.id} className="hover:bg-slate-800/40">
+                              <td className="p-3 font-mono text-xs text-slate-400 tabular-nums">
+                                {parsedDt
+                                  ? parsedDt.toLocaleTimeString('es-MX', {
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                    })
+                                  : '--:--'}
+                              </td>
+                              <td className="p-3 text-xs font-semibold text-indigo-300">
+                                {g.categoria || 'Otros'}
+                              </td>
+                              <td className="p-3 font-bold text-white">{g.concepto}</td>
+                              <td className="p-3 text-right">
+                                {hasQty ? (
+                                  <div>
+                                    <span className="font-mono text-xs font-bold text-slate-200 tabular-nums">
+                                      {formatQtyLabel(qtyNum)} {unitLabel}
+                                    </span>
+                                    <span className="block font-mono text-[10px] text-slate-500 tabular-nums">
+                                      {formatCurrency(unitCost)}/{unitLabel}
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <span className="text-xs text-slate-600">—</span>
+                                )}
+                              </td>
+                              <td className="p-3 text-right font-mono font-bold text-rose-400 tabular-nums">
+                                {formatCurrency(g.monto)}
+                              </td>
+                              <td className="p-3 text-center">
+                                <ActionMenu
+                                  size="sm"
+                                  ariaLabel={`Opciones de ${g.concepto}`}
+                                  items={[
+                                    {
+                                      label: 'Editar',
+                                      icon: <Pencil className="h-3.5 w-3.5" />,
+                                      onClick: () => onOpenExpenseModal(g),
+                                      tone: 'indigo',
+                                    },
+                                    {
+                                      label: 'Eliminar',
+                                      icon: <Trash2 className="h-3.5 w-3.5" />,
+                                      onClick: () => onDeleteExpense(g),
+                                      tone: 'danger',
+                                    },
+                                  ]}
+                                />
+                              </td>
+                            </tr>
+                          );
+                        })}
                         <tr className="border-b-2 border-slate-800 bg-rose-950/20 text-xs">
-                          <td colSpan={3} className="px-3 py-2 text-right font-semibold text-slate-300">
+                          <td colSpan={4} className="px-3 py-2 text-right font-semibold text-slate-300">
                             Subtotal gastos del día ({grp.items.length}):
                           </td>
                           <td className="px-3 py-2 text-right font-mono font-bold text-rose-300 tabular-nums">
@@ -1881,7 +2073,7 @@ export const InventarioView: React.FC<InventarioViewProps> = ({
                   </tbody>
                   <tfoot className="border-t-2 border-rose-500/30 bg-rose-950/25">
                     <tr>
-                      <td colSpan={3} className="p-3 text-right text-xs font-bold text-rose-300">
+                      <td colSpan={4} className="p-3 text-right text-xs font-bold text-rose-300">
                         Gran Total Gastos ({filteredExpenses.length}):
                       </td>
                       <td className="p-3 text-right font-mono text-sm font-extrabold text-rose-400 tabular-nums">

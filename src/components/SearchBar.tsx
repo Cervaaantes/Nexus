@@ -186,10 +186,10 @@ export const SearchBar: React.FC<SearchBarProps> = ({
         onChange={(e) => onChange(e.target.value)}
         placeholder={listening ? 'Escuchando producto...' : placeholder}
         enterKeyHint="search"
-        className={`h-11 w-full rounded-2xl border bg-slate-900 pl-11 ${rightPadClass} text-sm text-slate-100 placeholder:text-slate-500 transition-colors focus:outline-none ${
+        className={`h-10 w-full rounded-xl border bg-slate-900/95 pl-11 sm:h-11 ${rightPadClass} text-sm text-slate-100 placeholder:text-slate-500 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] transition-colors focus:outline-none ${
           listening
             ? 'border-rose-500/70 ring-2 ring-rose-500/20'
-            : 'border-slate-800 focus:border-indigo-500'
+            : 'border-white/[0.08] focus:border-indigo-500'
         }`}
       />
       {(value || voiceEnabled) && (

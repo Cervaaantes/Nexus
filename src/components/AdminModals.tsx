@@ -1,5 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy, Database, Layers, MessageCircle, Pencil, Plus, Trash2, Vault, X } from 'lucide-react';
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  Calculator,
+  Check,
+  Copy,
+  Database,
+  Landmark,
+  Layers,
+  MessageCircle,
+  Pencil,
+  Plus,
+  QrCode,
+  Trash2,
+  Vault,
+  X,
+} from 'lucide-react';
 import type {
   BusinessId,
   CajaMovimiento,
@@ -7,10 +23,11 @@ import type {
   Entrada,
   Expense,
   ExpenseCategory,
+  ExpenseUnit,
   Product,
   Sale,
 } from '../types/pos';
-import { EXPENSE_CATEGORIES } from '../types/pos';
+import { EXPENSE_CATEGORIES, EXPENSE_UNITS } from '../types/pos';
 import {
   BANK_DATA,
   formatCurrency,
@@ -23,6 +40,7 @@ import {
   isItemUnlimited,
   openWhatsAppUrl,
 } from '../utils/posHelpers';
+import { ActionMenu } from './ActionMenu';
 import { QrPreview } from './QrPreview';
 
 /* 1. Product Create / Edit Modal */
@@ -170,7 +188,7 @@ export const ProductModal: React.FC<{
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
       <form
         onSubmit={handleSubmit}
-        className="max-h-[88vh] w-full max-w-md space-y-3 overflow-y-auto rounded-3xl border border-slate-800 bg-slate-900 p-6"
+        className="nexus-modal-card max-h-[88vh] w-full max-w-md space-y-3 overflow-y-auto rounded-3xl border p-6"
       >
         <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
           <h3 className="font-display text-base font-bold text-indigo-400">
@@ -210,7 +228,10 @@ export const ProductModal: React.FC<{
               onChange={(e) => setCategoria(e.target.value)}
               className="h-11 w-full rounded-2xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-indigo-500 focus:outline-none"
             >
-              {!categories.includes(categoria) && <option value={categoria}>{categoria}</option>}
+              {!categoria && <option value="">Sin categoría</option>}
+              {Boolean(categoria) && !categories.includes(categoria) && (
+                <option value={categoria}>{categoria}</option>
+              )}
               {categories.map((c) => (
                 <option key={c} value={c}>
                   {c}
@@ -491,17 +512,31 @@ export const ManageCategoriesModal: React.FC<{
   const [editing, setEditing] = useState<string | null>(null);
   const [editVal, setEditVal] = useState('');
 
+  useEffect(() => {
+    if (!open) {
+      setEditing(null);
+      setNewCat('');
+    } else if (editing && !categories.includes(editing)) {
+      setEditing(null);
+    }
+  }, [open, editing, categories]);
+
   if (!open) return null;
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-sm space-y-4 rounded-3xl border border-slate-800 bg-slate-900 p-5">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-          <h3 className="font-display text-sm font-bold text-indigo-400">Categorías</h3>
+      <div className="nexus-modal-card w-full max-w-sm space-y-4 rounded-3xl border p-5">
+        <div className="flex items-center justify-between border-b border-white/[0.07] pb-3">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-indigo-500/25 bg-indigo-500/10 text-indigo-400">
+              <Layers className="h-4 w-4" />
+            </span>
+            <h3 className="font-display text-sm font-bold text-white">Categorías</h3>
+          </div>
           <button
             type="button"
             onClick={onClose}
-            className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white"
+            className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-slate-800 hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
@@ -563,25 +598,27 @@ export const ManageCategoriesModal: React.FC<{
               ) : (
                 <>
                   <span className="font-bold text-white">{c}</span>
-                  <div className="flex gap-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditing(c);
-                        setEditVal(c);
-                      }}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg text-indigo-400 hover:bg-slate-800"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDelete(c)}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg text-rose-400 hover:bg-slate-800"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+                  <ActionMenu
+                    size="xs"
+                    ariaLabel={`Opciones de categoría ${c}`}
+                    items={[
+                      {
+                        label: 'Editar',
+                        icon: <Pencil className="h-3.5 w-3.5" />,
+                        onClick: () => {
+                          setEditing(c);
+                          setEditVal(c);
+                        },
+                        tone: 'indigo',
+                      },
+                      {
+                        label: 'Eliminar',
+                        icon: <Trash2 className="h-3.5 w-3.5" />,
+                        onClick: () => onDelete(c),
+                        tone: 'danger',
+                      },
+                    ]}
+                  />
                 </>
               )}
             </div>
@@ -600,7 +637,8 @@ export const ManageCategoriesModal: React.FC<{
   );
 };
 
-/* 3. Expense Modal (With Insumos Category & Auto-Reset) */
+/* 3. Expense Modal (With Insumos Category, Units Dropdown & Auto-Reset) */
+
 export const ExpenseModal: React.FC<{
   open: boolean;
   editingExpense: Expense | null;
@@ -609,11 +647,15 @@ export const ExpenseModal: React.FC<{
     id?: string;
     concepto: string;
     categoria: ExpenseCategory;
+    cantidad?: number;
+    unidad?: string;
     monto: number;
   }) => Promise<boolean>;
 }> = ({ open, editingExpense, onClose, onSave }) => {
   const [concepto, setConcepto] = useState('');
   const [categoria, setCategoria] = useState<ExpenseCategory>('Insumos');
+  const [cantidad, setCantidad] = useState('');
+  const [unidad, setUnidad] = useState<ExpenseUnit>('pz');
   const [monto, setMonto] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -624,16 +666,30 @@ export const ExpenseModal: React.FC<{
       setCategoria(
         existingCat && EXPENSE_CATEGORIES.includes(existingCat) ? existingCat : 'Insumos'
       );
+      const existingQty = Number(editingExpense?.cantidad || 0);
+      setCantidad(existingQty > 0 ? String(existingQty) : '');
+      const existingUnit = editingExpense?.unidad as ExpenseUnit | undefined;
+      setUnidad(existingUnit && EXPENSE_UNITS.includes(existingUnit) ? existingUnit : 'pz');
       setMonto(editingExpense ? String(editingExpense.monto) : '');
       setSaving(false);
     } else {
       setConcepto('');
       setCategoria('Insumos');
+      setCantidad('');
+      setUnidad('pz');
       setMonto('');
     }
   }, [open, editingExpense]);
 
   if (!open) return null;
+
+  const parsedQty = parseFloat(cantidad);
+  const parsedAmount = parseFloat(monto);
+  const hasQty = Number.isFinite(parsedQty) && parsedQty > 0;
+  const unitCostPreview =
+    hasQty && Number.isFinite(parsedAmount) && parsedAmount > 0
+      ? parsedAmount / parsedQty
+      : null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -645,11 +701,15 @@ export const ExpenseModal: React.FC<{
         id: editingExpense?.id,
         concepto: concepto.trim(),
         categoria,
+        cantidad: hasQty ? parsedQty : undefined,
+        unidad: hasQty ? unidad : undefined,
         monto: amount,
       });
       if (ok) {
         setConcepto('');
         setCategoria('Insumos');
+        setCantidad('');
+        setUnidad('pz');
         setMonto('');
         onClose();
       }
@@ -662,7 +722,7 @@ export const ExpenseModal: React.FC<{
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-sm space-y-4 rounded-3xl border border-slate-800 bg-slate-900 p-6"
+        className="nexus-modal-card w-full max-w-sm space-y-4 rounded-3xl border p-6"
       >
         <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
           <h3 className="font-display text-sm font-bold text-rose-400">
@@ -699,11 +759,39 @@ export const ExpenseModal: React.FC<{
               type="text"
               value={concepto}
               onChange={(e) => setConcepto(e.target.value)}
-              placeholder="Ej. Hielo, vasos, luz, renta..."
               required
               autoFocus
               className="h-11 w-full rounded-2xl border border-slate-800 bg-slate-950 px-3 text-sm text-white focus:border-rose-500 focus:outline-none"
             />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="mb-1 block text-xs text-slate-400">Cantidad</label>
+              <input
+                type="number"
+                step="any"
+                min="0"
+                value={cantidad}
+                onChange={(e) => setCantidad(e.target.value)}
+                placeholder="0"
+                className="h-11 w-full rounded-2xl border border-slate-800 bg-slate-950 px-3 font-mono text-sm font-bold text-white focus:border-rose-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs text-slate-400">Unidad</label>
+              <select
+                value={unidad}
+                onChange={(e) => setUnidad(e.target.value as ExpenseUnit)}
+                className="h-11 w-full rounded-2xl border border-slate-800 bg-slate-950 px-3 text-sm font-semibold uppercase text-white focus:border-rose-500 focus:outline-none"
+              >
+                {EXPENSE_UNITS.map((u) => (
+                  <option key={u} value={u}>
+                    {u.toUpperCase()}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <div>
@@ -718,6 +806,14 @@ export const ExpenseModal: React.FC<{
               required
               className="h-12 w-full rounded-2xl border border-slate-800 bg-slate-950 px-3 font-mono text-base font-bold text-rose-400 focus:border-rose-500 focus:outline-none"
             />
+            {unitCostPreview !== null && (
+              <p className="mt-1 text-[11px] font-medium text-slate-400">
+                Costo unitario:{' '}
+                <span className="font-mono font-bold text-rose-300">
+                  {formatCurrency(unitCostPreview)} / {unidad.toUpperCase()}
+                </span>
+              </p>
+            )}
           </div>
         </div>
 
@@ -780,7 +876,7 @@ export const EditEntradaModal: React.FC<{
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-sm space-y-4 rounded-3xl border border-slate-800 bg-slate-900 p-6"
+        className="nexus-modal-card w-full max-w-sm space-y-4 rounded-3xl border p-6"
       >
         <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
           <h3 className="font-display text-sm font-bold text-indigo-400">Editar Entrada</h3>
@@ -865,6 +961,7 @@ export const CajaModal: React.FC<{
   const [blindDiff, setBlindDiff] = useState<number | null>(null);
   const [movConcepto, setMovConcepto] = useState('');
   const [movMonto, setMovMonto] = useState('');
+  const [activeTool, setActiveTool] = useState<'movimiento' | 'arqueo'>('movimiento');
 
   useEffect(() => {
     if (open) {
@@ -873,6 +970,7 @@ export const CajaModal: React.FC<{
       setBlindDiff(null);
       setMovConcepto('');
       setMovMonto('');
+      setActiveTool('movimiento');
     }
   }, [open, storageKey]);
 
@@ -955,199 +1053,286 @@ export const CajaModal: React.FC<{
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="max-h-[90vh] w-full max-w-md space-y-3 overflow-y-auto rounded-3xl border border-slate-800 bg-slate-900 p-5">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-          <div className="flex items-center gap-2 text-amber-400">
-            <Vault className="h-4 w-4" />
-            <h3 className="font-display text-sm font-bold text-white">Caja Chica</h3>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div>
-          <label className="mb-1 block text-xs text-slate-400">Fondo Inicial ($)</label>
-          <input
-            type="number"
-            step="0.01"
-            value={fondoInicial}
-            onChange={(e) => handleSaveFondo(e.target.value)}
-            className="h-11 w-full rounded-2xl border border-slate-800 bg-slate-950 px-3 font-mono text-sm font-bold text-emerald-400 focus:outline-none"
-          />
-        </div>
-
-        <div className="space-y-1.5 rounded-2xl border border-slate-800 bg-slate-950 p-3.5 text-xs">
-          <div className="flex justify-between text-slate-400">
-            <span>Efectivo Hoy</span>
-            <span className="font-mono font-bold text-white tabular-nums">
-              {formatCurrency(efectivoHoy)}
-            </span>
-          </div>
-          <div className="flex justify-between text-slate-400">
-            <span>Tarjeta Hoy</span>
-            <span className="font-mono font-bold text-indigo-400 tabular-nums">
-              {formatCurrency(tarjetaHoy)}
-            </span>
-          </div>
-          <div className="flex justify-between text-slate-400">
-            <span>SPEI Hoy</span>
-            <span className="font-mono font-bold text-cyan-400 tabular-nums">
-              {formatCurrency(transferHoy)}
-            </span>
-          </div>
-          <div className="flex justify-between text-slate-400">
-            <span>Ingresos (+)</span>
-            <span className="font-mono font-bold text-emerald-400 tabular-nums">
-              {formatCurrency(ingresosExtra)}
-            </span>
-          </div>
-          <div className="flex justify-between text-slate-400">
-            <span>Retiros (-)</span>
-            <span className="font-mono font-bold text-rose-400 tabular-nums">
-              {formatCurrency(retirosHoy)}
-            </span>
-          </div>
-          <div className="flex justify-between border-t border-slate-800 pt-2 font-bold text-white">
-            <span>Total Esperado</span>
-            <span className="font-mono text-sm text-amber-400 tabular-nums">
-              {formatCurrency(totalEsperado)}
-            </span>
-          </div>
-        </div>
-
-        <div className="space-y-2 rounded-2xl border border-amber-500/30 bg-slate-950 p-3">
-          <span className="block text-[11px] font-bold text-amber-400">Arqueo Ciego</span>
-          <div className="flex gap-2">
-            <input
-              type="number"
-              step="0.01"
-              value={blindCount}
-              onChange={(e) => setBlindCount(e.target.value)}
-              placeholder="Efectivo contado"
-              className="h-10 flex-1 rounded-xl border border-slate-800 bg-slate-900 px-3 font-mono text-xs font-bold text-amber-300 focus:outline-none"
-            />
+      <div className="nexus-modal-card max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-3xl border">
+        {/* Executive Header + Balance Focal Hero */}
+        <div className="nexus-vault-banner border-b border-white/[0.07] px-5 pb-4 pt-5 sm:px-6">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-amber-500/30 bg-amber-500/10 text-amber-400">
+                <Vault className="h-5 w-5" />
+              </span>
+              <div>
+                <h3 className="font-display text-base font-bold tracking-tight text-white">
+                  Caja Chica
+                </h3>
+                <p className="text-[11px] font-medium text-slate-400">
+                  {getBusinessLabel(business)} · Turno de hoy
+                </p>
+              </div>
+            </div>
             <button
               type="button"
-              onClick={handleBlindDrop}
-              className="h-10 rounded-xl bg-amber-600 px-3 text-xs font-bold text-white hover:bg-amber-500"
+              onClick={onClose}
+              aria-label="Cerrar"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-slate-800 hover:text-white"
             >
-              Validar
+              <X className="h-4 w-4" />
             </button>
           </div>
-          {blindDiff !== null && (
-            <p
-              className={`rounded-xl p-2 text-center font-mono text-xs font-bold ${
-                Math.abs(blindDiff) < 0.01
-                  ? 'bg-emerald-950/60 text-emerald-300'
-                  : blindDiff > 0
-                    ? 'bg-amber-950/60 text-amber-300'
-                    : 'bg-rose-950/60 text-rose-300'
+
+          <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <span className="block text-[11px] font-semibold text-slate-400">
+                Efectivo esperado en caja
+              </span>
+              <span className="mt-0.5 block font-mono text-2xl font-bold text-amber-400 tabular-nums sm:text-3xl">
+                {formatCurrency(totalEsperado)}
+              </span>
+            </div>
+            <div className="sm:w-44">
+              <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                Fondo inicial ($)
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                value={fondoInicial}
+                onChange={(e) => handleSaveFondo(e.target.value)}
+                className="h-10 w-full rounded-xl border border-white/[0.08] bg-slate-950/90 px-3 font-mono text-sm font-bold text-emerald-400 tabular-nums focus:border-amber-500 focus:outline-none"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="space-y-4 p-5 sm:px-6">
+          {/* Hairline Financial Breakdown (No Nested Cards) */}
+          <div className="grid grid-cols-3 divide-x divide-white/[0.07] border-b border-white/[0.07] pb-3.5 text-center sm:text-left">
+            <div className="pr-2.5">
+              <span className="block text-[11px] text-slate-400">Efectivo</span>
+              <span className="mt-0.5 block font-mono text-sm font-bold text-white tabular-nums">
+                {formatCurrency(efectivoHoy)}
+              </span>
+            </div>
+            <div className="px-2.5">
+              <span className="block text-[11px] text-slate-400">Tarjeta</span>
+              <span className="mt-0.5 block font-mono text-sm font-bold text-indigo-400 tabular-nums">
+                {formatCurrency(tarjetaHoy)}
+              </span>
+            </div>
+            <div className="pl-2.5">
+              <span className="block text-[11px] text-slate-400">SPEI</span>
+              <span className="mt-0.5 block font-mono text-sm font-bold text-cyan-400 tabular-nums">
+                {formatCurrency(transferHoy)}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3.5 text-xs">
+            <div className="flex items-center gap-1.5">
+              <ArrowDownLeft className="h-3.5 w-3.5 text-emerald-400" />
+              <span className="text-slate-400">Ingresos:</span>
+              <span className="font-mono font-bold text-emerald-400 tabular-nums">
+                +{formatCurrency(ingresosExtra)}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <ArrowUpRight className="h-3.5 w-3.5 text-rose-400" />
+              <span className="text-slate-400">Retiros:</span>
+              <span className="font-mono font-bold text-rose-400 tabular-nums">
+                -{formatCurrency(retirosHoy)}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-slate-400">Gastos:</span>
+              <span className="font-mono font-semibold text-slate-200 tabular-nums">
+                {formatCurrency(gastosHoy)}
+              </span>
+            </div>
+          </div>
+
+          {/* Segmented Operation Switch */}
+          <div className="flex items-center gap-1 rounded-2xl border border-white/[0.07] bg-slate-950/75 p-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setActiveTool('movimiento')}
+              className={`flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 font-bold whitespace-nowrap transition-all ${
+                activeTool === 'movimiento'
+                  ? 'btn-premium-indigo text-white'
+                  : 'text-slate-400 hover:text-white'
               }`}
             >
-              {Math.abs(blindDiff) < 0.01
-                ? 'Cuadre perfecto'
-                : blindDiff > 0
-                  ? `Sobrante: +${formatCurrency(blindDiff)}`
-                  : `Faltante: -${formatCurrency(Math.abs(blindDiff))}`}
-            </p>
-          )}
-        </div>
-
-        <div className="space-y-2 rounded-2xl border border-slate-800 bg-slate-950 p-3">
-          <span className="block text-[11px] font-bold text-slate-400">Movimiento</span>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={movConcepto}
-              onChange={(e) => setMovConcepto(e.target.value)}
-              placeholder="Concepto"
-              className="h-10 flex-1 rounded-xl border border-slate-800 bg-slate-900 px-2.5 text-xs text-white"
-            />
-            <input
-              type="number"
-              step="0.01"
-              value={movMonto}
-              onChange={(e) => setMovMonto(e.target.value)}
-              placeholder="Monto"
-              className="h-10 w-24 rounded-xl border border-slate-800 bg-slate-900 px-2.5 font-mono text-xs font-bold text-white"
-            />
-          </div>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => void handleAddMov('Ingreso')}
-              className="min-h-[40px] flex-1 rounded-xl bg-emerald-600 text-xs font-bold text-white"
-            >
-              + Ingreso
+              <span>Movimientos</span>
+              {todayMovs.length > 0 && (
+                <span className="font-mono text-[10px] opacity-80 tabular-nums">
+                  ({todayMovs.length})
+                </span>
+              )}
             </button>
             <button
               type="button"
-              onClick={() => void handleAddMov('Retiro')}
-              className="min-h-[40px] flex-1 rounded-xl bg-rose-600 text-xs font-bold text-white"
+              onClick={() => setActiveTool('arqueo')}
+              className={`flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 font-bold whitespace-nowrap transition-all ${
+                activeTool === 'arqueo'
+                  ? 'btn-premium-amber text-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
             >
-              - Retiro
+              <Calculator className="h-3.5 w-3.5" />
+              <span>Arqueo Ciego</span>
             </button>
           </div>
-        </div>
 
-        {todayMovs.length > 0 && (
-          <div className="max-h-24 space-y-1 overflow-y-auto">
-            {todayMovs.map((m) => (
-              <div
-                key={m.id}
-                className="flex justify-between rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs"
-              >
-                <span className="text-slate-300">{m.concepto}</span>
-                <span
-                  className={`font-mono font-bold tabular-nums ${
-                    m.tipo === 'Ingreso' ? 'text-emerald-400' : 'text-rose-400'
+          {activeTool === 'movimiento' ? (
+            <div className="space-y-3">
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={movConcepto}
+                  onChange={(e) => setMovConcepto(e.target.value)}
+                  placeholder="Concepto del movimiento..."
+                  className="h-10 min-w-0 flex-1 rounded-xl border border-white/[0.08] bg-slate-950/90 px-3 text-xs text-white focus:border-indigo-500 focus:outline-none"
+                />
+                <input
+                  type="number"
+                  step="0.01"
+                  value={movMonto}
+                  onChange={(e) => setMovMonto(e.target.value)}
+                  placeholder="$0.00"
+                  className="h-10 w-28 rounded-xl border border-white/[0.08] bg-slate-950/90 px-3 font-mono text-xs font-bold text-white tabular-nums focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleAddMov('Ingreso')}
+                  className="btn-premium-emerald flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl text-xs font-bold text-white transition-all active:scale-[0.99]"
+                >
+                  <ArrowDownLeft className="h-3.5 w-3.5" />
+                  <span>Ingreso</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleAddMov('Retiro')}
+                  className="flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-rose-600 text-xs font-bold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] transition-all hover:bg-rose-500 active:scale-[0.99]"
+                >
+                  <ArrowUpRight className="h-3.5 w-3.5" />
+                  <span>Retiro</span>
+                </button>
+              </div>
+
+              {todayMovs.length > 0 && (
+                <div className="max-h-28 divide-y divide-white/[0.06] overflow-y-auto border-t border-white/[0.07] pt-1">
+                  {todayMovs.map((m) => (
+                    <div
+                      key={m.id}
+                      className="flex items-center justify-between gap-2 py-2 text-xs"
+                    >
+                      <span className="truncate font-medium text-slate-300">{m.concepto}</span>
+                      <span
+                        className={`shrink-0 font-mono font-bold tabular-nums ${
+                          m.tipo === 'Ingreso' ? 'text-emerald-400' : 'text-rose-400'
+                        }`}
+                      >
+                        {m.tipo === 'Ingreso' ? '+' : '-'}
+                        {formatCurrency(m.monto)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              <p className="text-[11px] text-slate-400">
+                Ingresa el efectivo físico contado en caja para verificar diferencias al instante.
+              </p>
+              <div className="flex gap-2">
+                <input
+                  type="number"
+                  step="0.01"
+                  value={blindCount}
+                  onChange={(e) => setBlindCount(e.target.value)}
+                  placeholder="Efectivo contado ($)"
+                  className="h-11 flex-1 rounded-xl border border-white/[0.08] bg-slate-950/90 px-3 font-mono text-sm font-bold text-amber-300 tabular-nums focus:border-amber-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleBlindDrop}
+                  className="btn-premium-amber h-11 rounded-xl px-4 text-xs font-bold text-white"
+                >
+                  Validar
+                </button>
+              </div>
+              {blindDiff !== null && (
+                <div
+                  className={`rounded-xl border px-3 py-2.5 text-center font-mono text-xs font-bold tabular-nums ${
+                    Math.abs(blindDiff) < 0.01
+                      ? 'border-emerald-500/30 bg-emerald-950/50 text-emerald-300'
+                      : blindDiff > 0
+                        ? 'border-amber-500/30 bg-amber-950/50 text-amber-300'
+                        : 'border-rose-500/30 bg-rose-950/50 text-rose-300'
                   }`}
                 >
-                  {m.tipo === 'Ingreso' ? '+' : '-'}
-                  {formatCurrency(m.monto)}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
+                  {Math.abs(blindDiff) < 0.01
+                    ? 'Cuadre perfecto ($0.00 de diferencia)'
+                    : blindDiff > 0
+                      ? `Sobrante: +${formatCurrency(blindDiff)}`
+                      : `Faltante: -${formatCurrency(Math.abs(blindDiff))}`}
+                </div>
+              )}
+            </div>
+          )}
 
-        <div className="flex gap-2 pt-1">
-          <button
-            type="button"
-            onClick={handleSendCorteWhatsApp}
-            className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-2xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-500"
-          >
-            <MessageCircle className="h-4 w-4" />
-            <span>Corte WhatsApp</span>
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="min-h-[44px] rounded-2xl bg-slate-800 px-4 text-xs font-bold text-slate-300"
-          >
-            Cerrar
-          </button>
+          {/* Footer CTA */}
+          <div className="flex gap-2 border-t border-white/[0.07] pt-3">
+            <button
+              type="button"
+              onClick={handleSendCorteWhatsApp}
+              className="btn-premium-emerald flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-2xl text-xs font-bold text-white transition-all active:scale-[0.99]"
+            >
+              <MessageCircle className="h-4 w-4" />
+              <span>Enviar Corte WhatsApp</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[44px] rounded-2xl border border-white/[0.07] bg-slate-800/80 px-4 text-xs font-bold text-slate-300 transition-colors hover:bg-slate-800 hover:text-white"
+            >
+              Cerrar
+            </button>
+          </div>
         </div>
       </div>
     </div>
   );
 };
 
-/* 6. Transfer SPEI Modal (Offline QR) */
+/* 6. Transfer SPEI Modal (Executive Private-Banking Pass + QR) */
 export const TransferModal: React.FC<{
   open: boolean;
   business: BusinessId;
   onClose: () => void;
   onNotify: (msg: string) => void;
 }> = ({ open, business, onClose, onNotify }) => {
+  const [copiedField, setCopiedField] = useState<'clabe' | 'account' | null>(null);
+
+  useEffect(() => {
+    if (!open) setCopiedField(null);
+  }, [open]);
+
   if (!open) return null;
 
   const info = BANK_DATA[business];
+  const formattedClabe = info.clabe.replace(/(.{4})/g, '$1 ').trim();
+
+  const handleCopy = (field: 'clabe' | 'account', value: string, label: string) => {
+    void navigator.clipboard.writeText(value);
+    setCopiedField(field);
+    onNotify(`${label} copiada al portapapeles.`);
+    setTimeout(() => {
+      setCopiedField((prev) => (prev === field ? null : prev));
+    }, 1800);
+  };
 
   const shareSpei = () => {
     const accountLine = info.account ? `\nCuenta: ${info.account}` : '';
@@ -1157,73 +1342,124 @@ export const TransferModal: React.FC<{
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-sm space-y-4 rounded-3xl border border-slate-800 bg-slate-900 p-5 text-center">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-          <h3 className="font-display text-sm font-bold text-cyan-400">
-            Pago SPEI · {getBusinessLabel(business)}
-          </h3>
+      <div className="nexus-modal-card w-full max-w-sm overflow-hidden rounded-3xl border">
+        {/* Executive Header */}
+        <div className="nexus-spei-banner flex items-center justify-between gap-3 border-b border-white/[0.07] px-5 py-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-cyan-500/30 bg-cyan-500/10 text-cyan-400">
+              <Landmark className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <h3 className="truncate font-display text-sm font-bold tracking-tight text-white">
+                Transferencia SPEI
+              </h3>
+              <p className="truncate text-[11px] font-medium text-slate-400">
+                {getBusinessLabel(business)} · Pago directo
+              </p>
+            </div>
+          </div>
           <button
             type="button"
             onClick={onClose}
-            className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white"
+            aria-label="Cerrar"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-slate-800 hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="mx-auto flex w-fit justify-center rounded-2xl border border-cyan-500/40 bg-white p-2">
-          <QrPreview value={info.clabe} alt="QR SPEI" />
-        </div>
-
-        <div className="space-y-1.5 rounded-2xl border border-slate-800 bg-slate-950 p-3.5 text-left text-xs">
-          <div className="flex justify-between">
-            <span className="text-slate-400">Institución</span>
-            <span className="font-bold text-white">{info.bank}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-slate-400">Beneficiario</span>
-            <span className="font-bold text-slate-200">{info.owner}</span>
-          </div>
-          {info.account && (
-            <div className="flex justify-between">
-              <span className="text-slate-400">Cuenta</span>
-              <span className="font-mono font-bold text-amber-400">{info.account}</span>
+        <div className="space-y-4 p-5">
+          {/* Precision QR Mat */}
+          <div className="flex flex-col items-center">
+            <div className="relative rounded-2xl bg-white p-3 shadow-lg ring-1 ring-slate-950/10">
+              <QrPreview value={info.clabe} alt="QR SPEI" />
             </div>
-          )}
-          <div className="flex justify-between border-t border-slate-800 pt-1.5">
-            <span className="text-slate-400">CLABE</span>
-            <span className="font-mono font-bold text-cyan-400">{info.clabe}</span>
+            <span className="mt-2.5 text-[11px] font-medium text-slate-400">
+              Escanea desde tu app bancaria o copia la CLABE
+            </span>
           </div>
-        </div>
 
-        <div className="space-y-2">
-          <button
-            type="button"
-            onClick={shareSpei}
-            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-500"
-          >
-            <MessageCircle className="h-4 w-4" />
-            <span>Enviar por WhatsApp</span>
-          </button>
-          <div className="flex gap-2">
+          {/* Hairline Banking Ledger */}
+          <div className="divide-y divide-white/[0.07] border-y border-white/[0.07] text-xs">
+            <div className="flex items-center justify-between gap-3 py-2.5">
+              <span className="text-slate-400">Institución</span>
+              <span className="font-semibold text-white">{info.bank}</span>
+            </div>
+            <div className="flex items-center justify-between gap-3 py-2.5">
+              <span className="text-slate-400">Beneficiario</span>
+              <span className="text-right font-semibold text-slate-200">{info.owner}</span>
+            </div>
+            {info.account && (
+              <div className="flex items-center justify-between gap-3 py-2.5">
+                <span className="text-slate-400">Cuenta</span>
+                <button
+                  type="button"
+                  onClick={() => handleCopy('account', info.account!, 'Cuenta')}
+                  className="inline-flex items-center gap-1.5 font-mono font-bold text-amber-400 tabular-nums transition-opacity hover:opacity-80"
+                  title="Copiar número de cuenta"
+                >
+                  <span>{info.account}</span>
+                  {copiedField === 'account' ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3 w-3 opacity-65" />
+                  )}
+                </button>
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-3 py-3">
+              <span className="text-slate-400">CLABE</span>
+              <button
+                type="button"
+                onClick={() => handleCopy('clabe', info.clabe, 'CLABE')}
+                className="inline-flex items-center gap-1.5 text-right font-mono text-[13px] font-bold tracking-wide text-cyan-400 tabular-nums transition-opacity hover:opacity-80"
+                title="Copiar CLABE"
+              >
+                <span>{formattedClabe}</span>
+                {copiedField === 'clabe' ? (
+                  <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-2">
             <button
               type="button"
-              onClick={() => {
-                void navigator.clipboard.writeText(info.clabe);
-                onNotify('CLABE copiada al portapapeles.');
-              }}
-              className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-cyan-500/30 bg-slate-800 text-xs font-bold text-cyan-400"
+              onClick={shareSpei}
+              className="btn-premium-emerald flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl text-xs font-bold text-white transition-all active:scale-[0.99]"
             >
-              <Copy className="h-3.5 w-3.5" />
-              <span>Copiar CLABE</span>
+              <MessageCircle className="h-4 w-4" />
+              <span>Enviar ficha por WhatsApp</span>
             </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="min-h-[42px] rounded-xl bg-slate-800 px-4 text-xs font-bold text-slate-300"
-            >
-              Cerrar
-            </button>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => handleCopy('clabe', info.clabe, 'CLABE')}
+                className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-cyan-500/25 bg-cyan-500/10 text-xs font-bold text-cyan-400 transition-colors hover:bg-cyan-500/20"
+              >
+                {copiedField === 'clabe' ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                    <span className="text-emerald-400">CLABE copiada</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    <span>Copiar CLABE</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-h-[42px] rounded-xl border border-white/[0.07] bg-slate-800/80 px-4 text-xs font-bold text-slate-300 transition-colors hover:bg-slate-800 hover:text-white"
+              >
+                Cerrar
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -1255,47 +1491,61 @@ export const QrMenuModal: React.FC<{
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-sm space-y-4 rounded-3xl border border-slate-800 bg-slate-900 p-5 text-center">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-          <h3 className="font-display text-sm font-bold text-indigo-400">Menú QR</h3>
+      <div className="nexus-modal-card w-full max-w-sm overflow-hidden rounded-3xl border">
+        <div className="flex items-center justify-between gap-3 border-b border-white/[0.07] px-5 py-4">
+          <div className="flex items-center gap-3">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-indigo-500/25 bg-indigo-500/10 text-indigo-400">
+              <QrCode className="h-4 w-4" />
+            </span>
+            <div>
+              <h3 className="font-display text-sm font-bold text-white">Menú QR</h3>
+              <p className="text-[11px] font-medium text-slate-400">
+                {getBusinessLabel(business)} · Carta digital
+              </p>
+            </div>
+          </div>
           <button
             type="button"
             onClick={onClose}
-            className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white"
+            className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-slate-800 hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="mx-auto flex w-fit justify-center rounded-2xl border border-indigo-500/40 bg-white p-2">
-          <QrPreview value={url} alt="Menú QR" />
-        </div>
+        <div className="space-y-4 p-5 text-center">
+          <div className="mx-auto flex w-fit justify-center rounded-2xl bg-white p-3 shadow-lg ring-1 ring-slate-950/10">
+            <QrPreview value={url} alt="Menú QR" />
+          </div>
 
-        <div>
-          <label className="mb-1 block text-xs text-slate-400">Enlace de Carta / Menú</label>
-          <input
-            type="text"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            className="h-11 w-full rounded-2xl border border-slate-800 bg-slate-950 px-3 text-center font-mono text-xs text-white focus:border-indigo-500 focus:outline-none"
-          />
-        </div>
+          <div className="text-left">
+            <label className="mb-1.5 block text-xs font-medium text-slate-400">
+              Enlace de Carta / Menú
+            </label>
+            <input
+              type="text"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              className="h-11 w-full rounded-2xl border border-white/[0.08] bg-slate-950/90 px-3 text-center font-mono text-xs text-white focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
 
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={() => onSaveUrl(url.trim())}
-            className="min-h-[44px] flex-1 rounded-2xl bg-indigo-600 text-xs font-bold text-white hover:bg-indigo-500"
-          >
-            Guardar
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="min-h-[44px] rounded-2xl bg-slate-800 px-4 text-xs font-bold text-slate-300"
-          >
-            Cerrar
-          </button>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => onSaveUrl(url.trim())}
+              className="btn-premium-indigo min-h-[44px] flex-1 rounded-2xl text-xs font-bold text-white"
+            >
+              Guardar
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[44px] rounded-2xl border border-white/[0.07] bg-slate-800/80 px-4 text-xs font-bold text-slate-300 transition-colors hover:bg-slate-800 hover:text-white"
+            >
+              Cerrar
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -1333,8 +1583,8 @@ export const LogoModal: React.FC<{
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-sm space-y-4 rounded-3xl border border-slate-800 bg-slate-900 p-5">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+      <div className="nexus-modal-card w-full max-w-sm space-y-4 rounded-3xl border p-5">
+        <div className="flex items-center justify-between border-b border-white/[0.07] pb-2.5">
           <h3 className="font-display text-sm font-bold text-indigo-400">Logo del Negocio</h3>
           <button
             type="button"
@@ -1367,7 +1617,7 @@ export const LogoModal: React.FC<{
           </div>
         </div>
 
-        <div className="flex justify-between gap-2 border-t border-slate-800 pt-3">
+        <div className="flex justify-between gap-2 border-t border-white/[0.07] pt-3">
           <button
             type="button"
             onClick={() => {
@@ -1394,7 +1644,7 @@ export const LogoModal: React.FC<{
                   onClose();
                 }
               }}
-              className="min-h-[42px] rounded-xl bg-indigo-600 px-4 text-xs font-bold text-white"
+              className="btn-premium-indigo min-h-[42px] rounded-xl px-4 text-xs font-bold text-white"
             >
               Guardar
             </button>
@@ -1423,7 +1673,7 @@ export const ConfigModal: React.FC<{
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-sm space-y-3 rounded-3xl border border-slate-800 bg-slate-900 p-5">
+      <div className="nexus-modal-card w-full max-w-sm space-y-3 rounded-3xl border p-5">
         <div className="flex items-center justify-between border-b border-slate-800 pb-2">
           <div className="flex items-center gap-2 text-indigo-400">
             <Database className="h-4 w-4" />

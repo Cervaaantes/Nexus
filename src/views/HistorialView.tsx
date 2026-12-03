@@ -13,6 +13,7 @@ import {
   Printer,
   Receipt,
   Wallet,
+  X,
 } from 'lucide-react';
 import type {
   BusinessId,
@@ -23,23 +24,30 @@ import type {
   Merma,
   Product,
   Sale,
+  StockTransferLog,
 } from '../types/pos';
 import {
   buildAbonoWhatsAppMessage,
   type DateRangePreset,
   formatCurrency,
+  formatQtyLabel,
   getDateRangeBounds,
   getEarliestDate,
   getFormattedTicketCode,
   getLocalDateKey,
   isAbonoMovimiento,
+  isItemCombo,
   isItemUnlimited,
+  MONTH_NAMES,
   normalizeTxt,
   openWhatsAppUrl,
   parseAbonoCustomerName,
+  parseFlexibleDate,
 } from '../utils/posHelpers';
 import { DateMonthBar } from '../components/DateMonthBar';
 import { SearchBar } from '../components/SearchBar';
+import { WhatsAppSendBlock } from '../components/WhatsAppSendBlock';
+import { useStickyOffset } from '../hooks/useStickyOffset';
 
 interface HistorialViewProps {
   business: BusinessId;
@@ -47,27 +55,33 @@ interface HistorialViewProps {
   products: Product[];
   entradas: Entrada[];
   mermas: Merma[];
+  transfers: StockTransferLog[];
   cajaMovs: CajaMovimiento[];
   expenses: Expense[];
   customers: Customer[];
   onOpenSaleDetail: (saleId: string) => void;
   onPrintSale?: (sale: Sale) => void;
+  onSaveCustomerPhone?: (customerId: string, phone: string) => Promise<void>;
 }
 
 type HistorialSubTab = 'tickets' | 'transacciones' | 'abonos' | 'caja';
-type TxTypeFilter = 'todos' | 'entrada' | 'venta' | 'merma' | 'conteo';
+type TxTypeFilter = 'todos' | 'entrada' | 'venta' | 'merma' | 'conteo' | 'traspaso';
 type CajaTypeFilter = 'todos' | 'ingreso' | 'abono' | 'retiro' | 'gasto';
 
 interface ProductTransaction {
   id: string;
-  kind: 'entrada' | 'venta' | 'merma' | 'conteo';
+  kind: 'entrada' | 'venta' | 'merma' | 'conteo' | 'traspaso';
   delta: number;
+  qtyMoved: number;
+  isUnlimited?: boolean;
   productId?: string;
+  productCode?: string;
   productName: string;
   badge: string;
   detail: string;
   location?: string;
-  fecha: string;
+  fecha: unknown;
+  fechaMs: number;
   saleId?: string;
   ticketCode?: string;
 }
@@ -79,7 +93,8 @@ interface UnifiedCajaMovement {
   title: string;
   subtitle: string;
   amount: number;
-  fecha: string;
+  fecha: unknown;
+  fechaMs: number;
   badge: string;
   methodLabel?: string;
 }
@@ -90,11 +105,13 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
   products,
   entradas,
   mermas,
+  transfers,
   cajaMovs,
   expenses,
   customers,
   onOpenSaleDetail,
   onPrintSale,
+  onSaveCustomerPhone,
 }) => {
   const [subTab, setSubTab] = useState<HistorialSubTab>('tickets');
   const [search, setSearch] = useState('');
@@ -103,9 +120,16 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
   const [movFilter, setMovFilter] = useState<CajaTypeFilter>('todos');
   const [statusOpen, setStatusOpen] = useState(false);
   const statusRef = useRef<HTMLDivElement>(null);
+  const { stickyRef, stickyHeight } = useStickyOffset([subTab]);
   const [monthDate, setMonthDate] = useState(() => new Date());
   const [exactDate, setExactDate] = useState('');
   const [datePreset, setDatePreset] = useState<DateRangePreset | 'custom'>('mes');
+  const [pendingAbonoWa, setPendingAbonoWa] = useState<{
+    mov: CajaMovimiento;
+    customerId?: string;
+    customerName: string;
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!statusOpen) return;
@@ -124,10 +148,11 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
         ...sales.map((s) => s.fecha),
         ...entradas.map((e) => e.fecha),
         ...mermas.map((m) => m.fecha),
+        ...transfers.map((t) => t.fecha),
         ...cajaMovs.map((m) => m.fecha),
         ...expenses.map((g) => g.fecha),
       ]),
-    [sales, entradas, mermas, cajaMovs, expenses]
+    [sales, entradas, mermas, transfers, cajaMovs, expenses]
   );
 
   const handleSelectPreset = (preset: DateRangePreset) => {
@@ -186,10 +211,10 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
     return null;
   }, [datePreset]);
 
-  const matchesDateFilter = (fechaStr: string) => {
+  const matchesDateFilter = (fechaRaw: unknown) => {
     if (datePreset === 'todos') return true;
-    const d = new Date(fechaStr);
-    if (Number.isNaN(d.getTime())) return false;
+    const d = parseFlexibleDate(fechaRaw);
+    if (!d) return false;
     if (dateBounds) {
       return d.getTime() >= dateBounds.start.getTime() && d.getTime() <= dateBounds.end.getTime();
     }
@@ -198,6 +223,16 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
     }
     return d.getMonth() === monthDate.getMonth() && d.getFullYear() === monthDate.getFullYear();
   };
+
+  const activePeriodLabel = useMemo(() => {
+    if (datePreset === 'todos') return 'Todo el historial';
+    if (datePreset === 'hoy') return 'Hoy';
+    if (datePreset === 'ayer') return 'Ayer';
+    if (datePreset === 'semana') return 'Esta semana';
+    if (datePreset === 'semana_pasada') return 'Semana pasada';
+    if (exactDate) return exactDate;
+    return `${MONTH_NAMES[monthDate.getMonth()]} ${monthDate.getFullYear()}`;
+  }, [datePreset, exactDate, monthDate]);
 
   const normalizedQuery = normalizeTxt(search.trim());
 
@@ -230,43 +265,58 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
 
         return matchesDateFilter(s.fecha);
       })
-      .sort((a, b) => new Date(b.fecha).getTime() - new Date(a.fecha).getTime());
+      .sort(
+        (a, b) =>
+          (parseFlexibleDate(b.fecha)?.getTime() || 0) -
+          (parseFlexibleDate(a.fecha)?.getTime() || 0)
+      );
   }, [sales, normalizedQuery, statusFilter, datePreset, dateBounds, exactDate, monthDate]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Product Traceability / Kardex Transactions
-  const allProductTransactionsPeriod = useMemo<ProductTransaction[]>(() => {
+  // Build ALL product transactions across all time once, then slice by period + query
+  const allProductTransactionsAllTime = useMemo<ProductTransaction[]>(() => {
     const list: ProductTransaction[] = [];
 
     // 1. Entradas (+)
     entradas.forEach((ent) => {
-      if (!matchesDateFilter(ent.fecha)) return;
-      const qty = Number(ent.cantidad || 0);
+      const legacy = ent as Entrada & { nombre?: string; qty?: number };
+      const qty = Number(ent.cantidad ?? legacy.qty ?? 0);
       if (qty <= 0) return;
-      const costUnit = Number(ent.costoUnitario ?? ent.costo ?? 0);
+      const fechaMs = parseFlexibleDate(ent.fecha)?.getTime() || 0;
+      const prod = ent.productoId ? productById.get(ent.productoId) : undefined;
+      const rawInv = Number(ent.inversionTotal || 0);
+      const rawUnit = Number(ent.costoUnitario ?? ent.costo ?? 0);
+      const costUnit = rawUnit > 0 ? rawUnit : qty > 0 && rawInv > 0 ? rawInv / qty : 0;
+
       list.push({
         id: `ent-${ent.id}`,
         kind: 'entrada',
         delta: qty,
+        qtyMoved: qty,
         productId: ent.productoId,
-        productName: ent.productoNombre || 'Producto',
+        productCode: prod?.codigo,
+        productName: ent.productoNombre || legacy.nombre || prod?.nombre || 'Producto',
         badge: 'Entrada',
         detail: `Lote nuevo · Costo ${formatCurrency(costUnit)} c/u`,
         location: ent.ubicacion,
         fecha: ent.fecha,
+        fechaMs,
       });
     });
 
     // 2. Salidas por Venta (-)
     sales.forEach((s) => {
-      if (!matchesDateFilter(s.fecha)) return;
+      const fechaMs = parseFlexibleDate(s.fecha)?.getTime() || 0;
       const ticketCode = getFormattedTicketCode(s);
       const clientName = s.cliente || 'Cliente General';
 
       (s.items || []).forEach((it, idx) => {
         const qtySold = Number(it.qty || 0);
         if (qtySold <= 0) return;
+        const catalogProd = !String(it.id).startsWith('custom-')
+          ? productById.get(it.id)
+          : undefined;
 
-        // Combo components
+        // Combo with recorded deductions
         if (it.comboDeductions && it.comboDeductions.length > 0) {
           it.comboDeductions.forEach((cd, cIdx) => {
             const compQty = Number(cd.qtyPerCombo || 0) * qtySold;
@@ -276,11 +326,39 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
               id: `sale-${s.id}-${idx}-c-${cIdx}`,
               kind: 'venta',
               delta: -compQty,
+              qtyMoved: compQty,
               productId: cd.productId,
+              productCode: compProd?.codigo,
               productName: compProd?.nombre || it.nombre,
               badge: 'Venta',
               detail: `${ticketCode} · ${clientName} (en ${it.nombre})`,
               fecha: s.fecha,
+              fechaMs,
+              saleId: s.id,
+              ticketCode,
+            });
+          });
+          return;
+        }
+
+        // Combo fallback when catalogProd is a combo without recorded comboDeductions
+        if (catalogProd && isItemCombo(catalogProd) && catalogProd.comboItems) {
+          catalogProd.comboItems.forEach((ci, cIdx) => {
+            const compQty = Number(ci.qty || 1) * qtySold;
+            if (compQty <= 0) return;
+            const compProd = productById.get(ci.productId);
+            list.push({
+              id: `sale-${s.id}-${idx}-cf-${cIdx}`,
+              kind: 'venta',
+              delta: -compQty,
+              qtyMoved: compQty,
+              productId: ci.productId,
+              productCode: compProd?.codigo,
+              productName: compProd?.nombre || ci.nombre || it.nombre,
+              badge: 'Venta',
+              detail: `${ticketCode} · ${clientName} (en ${it.nombre})`,
+              fecha: s.fecha,
+              fechaMs,
               saleId: s.id,
               ticketCode,
             });
@@ -295,31 +373,38 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
             id: `sale-${s.id}-${idx}-opt`,
             kind: 'venta',
             delta: -qtySold,
+            qtyMoved: qtySold,
             productId: it.linkedOptionId,
+            productCode: optProd?.codigo,
             productName: optProd?.nombre || it.nombre,
             badge: 'Venta',
             detail: `${ticketCode} · ${clientName} (en ${it.nombre})`,
             fecha: s.fecha,
+            fechaMs,
             saleId: s.id,
             ticketCode,
           });
           return;
         }
 
-        // Skip custom free-entry items or pure unlimited items
-        if (String(it.id).startsWith('custom-')) return;
-        const catalogProd = productById.get(it.id);
-        if (catalogProd && isItemUnlimited(catalogProd)) return;
+        // Regular item (including unlimited items, marked explicitly so nothing vanishes)
+        const isCustom = String(it.id).startsWith('custom-');
+        if (isCustom) return;
+        const unlimited = Boolean(catalogProd && isItemUnlimited(catalogProd));
 
         list.push({
           id: `sale-${s.id}-${idx}`,
           kind: 'venta',
           delta: -qtySold,
+          qtyMoved: qtySold,
+          isUnlimited: unlimited,
           productId: it.id,
+          productCode: catalogProd?.codigo,
           productName: catalogProd?.nombre || it.nombre,
           badge: 'Venta',
-          detail: `${ticketCode} · ${clientName}`,
+          detail: `${ticketCode} · ${clientName}${unlimited ? ' · Sin control de stock' : ''}`,
           fecha: s.fecha,
+          fechaMs,
           saleId: s.id,
           ticketCode,
         });
@@ -328,48 +413,91 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
 
     // 3. Mermas & Conteos físicos
     mermas.forEach((m) => {
-      if (!matchesDateFilter(m.fecha)) return;
+      const legacy = m as Merma & { nombre?: string };
       const loss = Number(m.cantidadPerdida || 0);
       if (loss === 0) return;
+      const fechaMs = parseFlexibleDate(m.fecha)?.getTime() || 0;
+      const prod = m.productoId ? productById.get(m.productoId) : undefined;
       const isConteo = m.tipoAjuste === 'conteo';
       const delta = isConteo ? -loss : -Math.abs(loss);
       list.push({
         id: `merma-${m.id}`,
         kind: isConteo ? 'conteo' : 'merma',
         delta,
+        qtyMoved: Math.abs(delta),
         productId: m.productoId,
-        productName: m.productoNombre || 'Producto',
+        productCode: prod?.codigo,
+        productName: m.productoNombre || legacy.nombre || prod?.nombre || 'Producto',
         badge: isConteo ? 'Conteo' : 'Merma',
         detail: m.motivo || (isConteo ? 'Ajuste físico' : 'Merma'),
         location: m.ubicacion,
         fecha: m.fecha,
+        fechaMs,
       });
     });
 
-    return list.sort((a, b) => new Date(b.fecha).getTime() - new Date(a.fecha).getTime());
-  }, [entradas, sales, mermas, productById, datePreset, dateBounds, exactDate, monthDate]); // eslint-disable-line react-hooks/exhaustive-deps
+    // 4. Traspasos entre ubicaciones
+    transfers.forEach((tr) => {
+      const qty = Number(tr.qty || 0);
+      if (qty <= 0) return;
+      const fechaMs = parseFlexibleDate(tr.fecha)?.getTime() || 0;
+      const prod = tr.productId ? productById.get(tr.productId) : undefined;
+      list.push({
+        id: tr.id,
+        kind: 'traspaso',
+        delta: 0,
+        qtyMoved: qty,
+        productId: tr.productId,
+        productCode: prod?.codigo,
+        productName: tr.productName || prod?.nombre || 'Producto',
+        badge: 'Traspaso',
+        detail: `${tr.fromLocation} -> ${tr.toLocation}`,
+        location: tr.toLocation,
+        fecha: tr.fecha,
+        fechaMs,
+      });
+    });
+
+    return list.sort((a, b) => b.fechaMs - a.fechaMs);
+  }, [entradas, sales, mermas, transfers, productById]);
+
+  const matchesTxSearch = (tx: ProductTransaction, q: string) => {
+    if (!q) return true;
+    return (
+      normalizeTxt(tx.productName).includes(q) ||
+      normalizeTxt(tx.productCode || '').includes(q) ||
+      normalizeTxt(tx.detail).includes(q) ||
+      normalizeTxt(tx.location || '').includes(q) ||
+      normalizeTxt(tx.badge).includes(q) ||
+      normalizeTxt(tx.ticketCode || '').includes(q)
+    );
+  };
 
   const filteredProductTransactions = useMemo(() => {
     const q = normalizedQuery;
-    return allProductTransactionsPeriod.filter((tx) => {
+    return allProductTransactionsAllTime.filter((tx) => {
       if (txFilter !== 'todos' && tx.kind !== txFilter) return false;
-      if (!q) return true;
-      return (
-        normalizeTxt(tx.productName).includes(q) ||
-        normalizeTxt(tx.detail).includes(q) ||
-        normalizeTxt(tx.location || '').includes(q) ||
-        normalizeTxt(tx.badge).includes(q) ||
-        normalizeTxt(tx.ticketCode || '').includes(q)
-      );
+      if (!matchesTxSearch(tx, q)) return false;
+      return matchesDateFilter(tx.fecha);
     });
-  }, [allProductTransactionsPeriod, txFilter, normalizedQuery]);
+  }, [allProductTransactionsAllTime, txFilter, normalizedQuery, datePreset, dateBounds, exactDate, monthDate]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const allTimeMatchingTxCount = useMemo(() => {
+    if (filteredProductTransactions.length > 0 || datePreset === 'todos') return 0;
+    const q = normalizedQuery;
+    return allProductTransactionsAllTime.filter((tx) => {
+      if (txFilter !== 'todos' && tx.kind !== txFilter) return false;
+      return matchesTxSearch(tx, q);
+    }).length;
+  }, [allProductTransactionsAllTime, filteredProductTransactions.length, txFilter, normalizedQuery, datePreset]);
 
   const txSummary = useMemo(() => {
     let entries = 0;
     let exits = 0;
     filteredProductTransactions.forEach((tx) => {
+      if (tx.kind === 'traspaso') return;
       if (tx.delta > 0) entries += tx.delta;
-      else exits += Math.abs(tx.delta);
+      else if (tx.delta < 0) exits += Math.abs(tx.delta);
     });
     return { entries, exits, net: entries - exits };
   }, [filteredProductTransactions]);
@@ -377,7 +505,11 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
   const abonosPeriodList = useMemo(() => {
     return cajaMovs
       .filter((m) => isAbonoMovimiento(m) && matchesDateFilter(m.fecha))
-      .sort((a, b) => new Date(b.fecha).getTime() - new Date(a.fecha).getTime());
+      .sort(
+        (a, b) =>
+          (parseFlexibleDate(b.fecha)?.getTime() || 0) -
+          (parseFlexibleDate(a.fecha)?.getTime() || 0)
+      );
   }, [cajaMovs, datePreset, dateBounds, exactDate, monthDate]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const filteredAbonos = useMemo(() => {
@@ -398,6 +530,7 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
     const list: UnifiedCajaMovement[] = [];
     cajaMovs.forEach((m) => {
       if (!matchesDateFilter(m.fecha)) return;
+      const fechaMs = parseFlexibleDate(m.fecha)?.getTime() || 0;
       const isAbono = isAbonoMovimiento(m);
       const methodTxt =
         m.metodo === 'Transferencia' ? 'SPEI' : m.metodo || 'Efectivo';
@@ -415,6 +548,7 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
             : m.concepto,
           amount: Number(m.monto || 0),
           fecha: m.fecha,
+          fechaMs,
           badge: 'Abono',
           methodLabel: methodTxt,
         });
@@ -427,6 +561,7 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
           subtitle: `Entrada a caja (${methodTxt})`,
           amount: Number(m.monto || 0),
           fecha: m.fecha,
+          fechaMs,
           badge: 'Ingreso',
           methodLabel: methodTxt,
         });
@@ -439,6 +574,7 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
           subtitle: 'Salida de caja chica',
           amount: Number(m.monto || 0),
           fecha: m.fecha,
+          fechaMs,
           badge: 'Retiro',
           methodLabel: methodTxt,
         });
@@ -447,19 +583,30 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
 
     expenses.forEach((g) => {
       if (!matchesDateFilter(g.fecha)) return;
+      const fechaMs = parseFlexibleDate(g.fecha)?.getTime() || 0;
+      const qtyNum = Number(g.cantidad || 0);
+      const unitLabel = String(g.unidad || 'pz').toUpperCase();
+      const qtyTxt =
+        qtyNum > 0
+          ? `${formatQtyLabel(qtyNum)} ${unitLabel} (${formatCurrency(
+              Number(g.monto || 0) / qtyNum
+            )}/${unitLabel})`
+          : '';
+      const baseSub = g.categoria ? `Categoría: ${g.categoria}` : 'Gasto registrado';
       list.push({
         id: `exp-${g.id}`,
         kind: 'gasto',
         direction: 'out',
         title: g.concepto || 'Gasto operativo',
-        subtitle: g.categoria ? `Categoría: ${g.categoria}` : 'Gasto registrado',
+        subtitle: qtyTxt ? `${baseSub} · ${qtyTxt}` : baseSub,
         amount: Number(g.monto || 0),
         fecha: g.fecha,
+        fechaMs,
         badge: g.categoria || 'Gasto',
       });
     });
 
-    return list.sort((a, b) => new Date(b.fecha).getTime() - new Date(a.fecha).getTime());
+    return list.sort((a, b) => b.fechaMs - a.fechaMs);
   }, [cajaMovs, expenses, datePreset, dateBounds, exactDate, monthDate]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const filteredCajaMovements = useMemo(() => {
@@ -525,6 +672,7 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
     const matchedCust =
       (m.clienteId ? customerByIdOrName.byId.get(m.clienteId) : undefined) ||
       customerByIdOrName.byName.get(normalizeTxt(custName));
+    const parsedDt = parseFlexibleDate(m.fecha);
     const msg = buildAbonoWhatsAppMessage({
       customerName: custName,
       business,
@@ -532,165 +680,153 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
       amountPaid: Number(m.monto || 0),
       previousDebt: Number(m.saldoAnterior ?? 0),
       newDebt: Number(m.saldoRestante ?? 0),
-      fecha: m.fecha,
+      fecha: parsedDt ? parsedDt.toISOString() : new Date().toISOString(),
     });
-    openWhatsAppUrl(msg, matchedCust?.telefono);
+    const savedPhone = (matchedCust?.telefono || '').replace(/\D/g, '');
+    if (savedPhone.length >= 10) {
+      openWhatsAppUrl(msg, savedPhone);
+      return;
+    }
+    setPendingAbonoWa({
+      mov: m,
+      customerId: matchedCust?.id,
+      customerName: custName,
+      message: msg,
+    });
   };
+
+  const renderDateTimeText = (raw: unknown) => {
+    const dt = parseFlexibleDate(raw);
+    if (!dt) return 'Sin fecha';
+    return `${dt.toLocaleDateString('es-MX')} ${dt.toLocaleTimeString('es-MX', {
+      hour: '2-digit',
+      minute: '2-digit',
+    })}`;
+  };
+
+  const renderEmptyPeriodBox = (emptyTitle: string, otherCount: number) => (
+    <div className="space-y-3 rounded-2xl border border-dashed border-slate-800 px-4 py-10 text-center">
+      <p className="text-sm font-medium text-slate-400">
+        {emptyTitle} ({activePeriodLabel}).
+      </p>
+      {otherCount > 0 && datePreset !== 'todos' && (
+        <div className="space-y-2">
+          <p className="text-xs text-slate-400">
+            Hay <span className="font-mono font-bold text-cyan-300">{otherCount}</span> registros
+            en otros períodos.
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleSelectPreset('todos')}
+              className="min-h-[38px] rounded-xl bg-cyan-600 px-3.5 text-xs font-bold text-white hover:bg-cyan-500"
+            >
+              Ver Todo el Historial
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectPreset('mes_pasado')}
+              className="min-h-[38px] rounded-xl border border-slate-700 bg-slate-800 px-3.5 text-xs font-bold text-slate-200 hover:bg-slate-700"
+            >
+              Ver Mes Pasado
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <section className="flex-1 space-y-4 overflow-y-auto p-3 sm:p-6">
-      <div className="flex flex-col justify-between gap-3 border-b border-slate-800 pb-3 lg:flex-row lg:items-center">
-        <div>
-          <h2 className="font-display text-lg font-bold text-white sm:text-xl">Historial</h2>
-          {subTab === 'tickets' && (
-            <p className="text-xs text-slate-400">
-              {filteredSales.length} tickets ·{' '}
-              {matchedProductUnits > 0 && (
-                <>
-                  <span className="font-mono font-bold text-indigo-300 tabular-nums">
-                    {matchedProductUnits} pzs
-                  </span>{' '}
-                  ·{' '}
-                </>
-              )}
-              <span className="font-mono font-bold text-emerald-400 tabular-nums">
-                {formatCurrency(totalFilteredSales)}
-              </span>
-              {statusFilter !== 'todos' && (
-                <span
-                  className={`ml-1.5 font-semibold ${
-                    statusFilter === 'pagado' ? 'text-emerald-400' : 'text-rose-400'
-                  }`}
-                >
-                  · {statusFilter === 'pagado' ? 'Pagados' : 'Pendientes'}
-                </span>
-              )}
-            </p>
-          )}
-          {subTab === 'transacciones' && (
-            <p className="text-xs text-slate-400">
-              {filteredProductTransactions.length} movimientos · Entradas{' '}
-              <span className="font-mono font-bold text-emerald-400 tabular-nums">
-                +{txSummary.entries}
-              </span>{' '}
-              · Salidas{' '}
-              <span className="font-mono font-bold text-rose-400 tabular-nums">
-                -{txSummary.exits}
-              </span>
-            </p>
-          )}
-          {subTab === 'abonos' && (
-            <p className="text-xs text-slate-400">
-              {filteredAbonos.length} abonos ·{' '}
-              <span className="font-mono font-bold text-emerald-400 tabular-nums">
-                +{formatCurrency(totalFilteredAbonos)}
-              </span>
-            </p>
-          )}
-          {subTab === 'caja' && (
-            <p className="text-xs text-slate-400">
-              {filteredCajaMovements.length} movimientos · Entradas{' '}
-              <span className="font-mono font-bold text-emerald-400 tabular-nums">
-                +{formatCurrency(movSummary.entradas)}
-              </span>{' '}
-              · Salidas{' '}
-              <span className="font-mono font-bold text-rose-400 tabular-nums">
-                -{formatCurrency(movSummary.salidas)}
-              </span>
-            </p>
-          )}
-        </div>
-
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <div className="flex w-full items-center gap-2 sm:w-auto">
-            <SearchBar
-              value={search}
-              onChange={setSearch}
-              placeholder={
-                subTab === 'tickets'
-                  ? 'Producto, cliente, folio...'
-                  : subTab === 'transacciones'
-                    ? 'Producto, ticket, ubicación...'
-                    : subTab === 'abonos'
-                      ? 'Cliente o método...'
-                      : 'Concepto, cliente, gasto...'
-              }
-              className="min-w-0 flex-1 sm:w-56 sm:flex-initial"
-            />
-
+      {/* Scrollable Page Title & Period Bar */}
+      <div className="flex flex-col justify-between gap-2.5 lg:flex-row lg:items-center">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-indigo-500/25 bg-indigo-600/15 text-indigo-400">
+            <Receipt className="h-5 w-5" />
+          </div>
+          <div>
+            <h2 className="font-display text-lg font-bold tracking-tight text-white sm:text-xl">
+              Historial
+            </h2>
             {subTab === 'tickets' && (
-              <div ref={statusRef} className="relative shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setStatusOpen((v) => !v)}
-                  aria-label="Filtrar por estado de pago"
-                  title={
-                    statusFilter === 'todos'
-                      ? 'Filtrar estado'
-                      : statusFilter === 'pagado'
-                        ? 'Filtro: Pagado'
-                        : 'Filtro: Pendiente'
-                  }
-                  className={`flex h-10 w-10 items-center justify-center rounded-2xl border transition-colors sm:h-11 sm:w-11 ${
-                    statusFilter === 'pagado'
-                      ? 'border-emerald-400/60 bg-emerald-600/25 text-emerald-300'
-                      : statusFilter === 'pendiente'
-                        ? 'border-rose-400/60 bg-rose-600/25 text-rose-300'
-                        : 'border-white/[0.07] bg-slate-900 text-slate-200 hover:bg-slate-800'
-                  }`}
-                >
-                  <Filter className="h-4 w-4" />
-                </button>
-                {statusOpen && (
-                  <div className="absolute right-0 top-[calc(100%+6px)] z-50 w-40 rounded-2xl border border-slate-700 bg-slate-900 p-1.5 shadow-2xl">
-                    {[
-                      { id: 'todos', label: 'Todos' },
-                      { id: 'pagado', label: 'Pagado' },
-                      { id: 'pendiente', label: 'Pendiente' },
-                    ].map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => {
-                          setStatusFilter(opt.id as 'todos' | 'pagado' | 'pendiente');
-                          setStatusOpen(false);
-                        }}
-                        className={`block w-full rounded-xl px-3 py-2 text-left text-xs font-semibold transition-colors ${
-                          statusFilter === opt.id
-                            ? opt.id === 'pendiente'
-                              ? 'bg-rose-600 text-white'
-                              : opt.id === 'pagado'
-                                ? 'bg-emerald-600 text-white'
-                                : 'bg-indigo-600 text-white'
-                            : 'text-slate-200 hover:bg-slate-800'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
+              <p className="text-xs text-slate-400">
+                {filteredSales.length} tickets ·{' '}
+                {matchedProductUnits > 0 && (
+                  <>
+                    <span className="font-mono font-bold text-indigo-300 tabular-nums">
+                      {matchedProductUnits} pzs
+                    </span>{' '}
+                    ·{' '}
+                  </>
                 )}
-              </div>
+                <span className="font-mono font-bold text-emerald-400 tabular-nums">
+                  {formatCurrency(totalFilteredSales)}
+                </span>
+                {statusFilter !== 'todos' && (
+                  <span
+                    className={`ml-1.5 font-semibold ${
+                      statusFilter === 'pagado' ? 'text-emerald-400' : 'text-rose-400'
+                    }`}
+                  >
+                    · {statusFilter === 'pagado' ? 'Pagados' : 'Pendientes'}
+                  </span>
+                )}
+              </p>
+            )}
+            {subTab === 'transacciones' && (
+              <p className="text-xs text-slate-400">
+                {filteredProductTransactions.length} movimientos · Entradas{' '}
+                <span className="font-mono font-bold text-emerald-400 tabular-nums">
+                  +{txSummary.entries}
+                </span>{' '}
+                · Salidas{' '}
+                <span className="font-mono font-bold text-rose-400 tabular-nums">
+                  -{txSummary.exits}
+                </span>
+              </p>
+            )}
+            {subTab === 'abonos' && (
+              <p className="text-xs text-slate-400">
+                {filteredAbonos.length} abonos ·{' '}
+                <span className="font-mono font-bold text-emerald-400 tabular-nums">
+                  +{formatCurrency(totalFilteredAbonos)}
+                </span>
+              </p>
+            )}
+            {subTab === 'caja' && (
+              <p className="text-xs text-slate-400">
+                {filteredCajaMovements.length} movimientos · Entradas{' '}
+                <span className="font-mono font-bold text-emerald-400 tabular-nums">
+                  +{formatCurrency(movSummary.entradas)}
+                </span>{' '}
+                · Salidas{' '}
+                <span className="font-mono font-bold text-rose-400 tabular-nums">
+                  -{formatCurrency(movSummary.salidas)}
+                </span>
+              </p>
             )}
           </div>
-
-          <DateMonthBar
-            monthDate={monthDate}
-            exactDate={exactDate}
-            activePreset={datePreset}
-            onSelectPreset={handleSelectPreset}
-            minDate={earliestRecordDate}
-            onChangeMonth={handleManualMonthChange}
-            onChangeExactDate={handleManualExactDateChange}
-            accent="indigo"
-            className="self-start sm:self-auto"
-          />
         </div>
+
+        <DateMonthBar
+          monthDate={monthDate}
+          exactDate={exactDate}
+          activePreset={datePreset}
+          onSelectPreset={handleSelectPreset}
+          minDate={earliestRecordDate}
+          onChangeMonth={handleManualMonthChange}
+          onChangeExactDate={handleManualExactDateChange}
+          accent="indigo"
+          className="self-start lg:self-auto"
+        />
       </div>
 
-      {/* Mini Sub-Tabs */}
-      <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-        <div className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-2xl border border-white/[0.07] bg-slate-900 p-1 text-xs">
+      {/* Sticky Indispensable Sub-Tabs + Search Bar */}
+      <div
+        ref={stickyRef}
+        className="nexus-sticky-bar sticky top-0 z-20 -mx-3 flex flex-col gap-2 px-3 py-2.5 sm:-mx-6 sm:px-6 lg:flex-row lg:items-center lg:justify-between"
+      >
+        <div className="no-scrollbar flex max-w-full shrink-0 items-center gap-1 overflow-x-auto rounded-2xl border border-white/[0.07] bg-slate-900 p-1 text-xs">
           <button
             type="button"
             onClick={() => setSubTab('tickets')}
@@ -752,34 +888,111 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
           </button>
         </div>
 
-        {subTab === 'transacciones' && (
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-            {(
-              [
-                { id: 'todos', label: 'Todos' },
-                { id: 'entrada', label: 'Entradas' },
-                { id: 'venta', label: 'Ventas' },
-                { id: 'merma', label: 'Mermas' },
-                { id: 'conteo', label: 'Conteos' },
-              ] as Array<{ id: TxTypeFilter; label: string }>
-            ).map((opt) => (
+        <div className="flex items-center gap-2 lg:flex-1 lg:justify-end">
+          <SearchBar
+            value={search}
+            onChange={setSearch}
+            placeholder={
+              subTab === 'tickets'
+                ? 'Producto, cliente, folio...'
+                : subTab === 'transacciones'
+                  ? 'Producto, código, ticket, ubicación...'
+                  : subTab === 'abonos'
+                    ? 'Cliente o método...'
+                    : 'Concepto, cliente, gasto...'
+            }
+            className="min-w-0 flex-1 sm:max-w-xs"
+          />
+
+          {subTab === 'tickets' && (
+            <div ref={statusRef} className="relative shrink-0">
               <button
-                key={opt.id}
                 type="button"
-                onClick={() => setTxFilter(opt.id)}
-                className={`rounded-xl border px-2.5 py-1 font-bold transition-colors ${
-                  txFilter === opt.id
-                    ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200'
-                    : 'border-white/[0.07] bg-slate-900 text-slate-400 hover:text-white'
+                onClick={() => setStatusOpen((v) => !v)}
+                aria-label="Filtrar por estado de pago"
+                title={
+                  statusFilter === 'todos'
+                    ? 'Filtrar estado'
+                    : statusFilter === 'pagado'
+                      ? 'Filtro: Pagado'
+                      : 'Filtro: Pendiente'
+                }
+                className={`flex h-10 w-10 items-center justify-center rounded-2xl border transition-colors sm:h-11 sm:w-11 ${
+                  statusFilter === 'pagado'
+                    ? 'border-emerald-400/60 bg-emerald-600/25 text-emerald-300'
+                    : statusFilter === 'pendiente'
+                      ? 'border-rose-400/60 bg-rose-600/25 text-rose-300'
+                      : 'border-white/[0.07] bg-slate-900 text-slate-200 hover:bg-slate-800'
                 }`}
               >
-                {opt.label}
+                <Filter className="h-4 w-4" />
               </button>
-            ))}
-          </div>
-        )}
+              {statusOpen && (
+                <div className="nexus-popover nexus-pop-in absolute right-0 top-[calc(100%+6px)] z-50 w-44 rounded-2xl border p-1.5">
+                  {[
+                    { id: 'todos', label: 'Todos' },
+                    { id: 'pagado', label: 'Pagado' },
+                    { id: 'pendiente', label: 'Pendiente' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setStatusFilter(opt.id as 'todos' | 'pagado' | 'pendiente');
+                        setStatusOpen(false);
+                      }}
+                      className={`block w-full rounded-xl px-3 py-2 text-left text-xs font-semibold transition-colors ${
+                        statusFilter === opt.id
+                          ? opt.id === 'pendiente'
+                            ? 'bg-rose-600 text-white'
+                            : opt.id === 'pagado'
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-indigo-600 text-white'
+                          : 'text-slate-200 hover:bg-slate-800'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
 
-        {subTab === 'caja' && (
+      {/* Secondary Type Filter Pills (scroll away with content) */}
+      {(subTab === 'transacciones' || subTab === 'caja') && (
+        <div className="space-y-2">
+          {subTab === 'transacciones' && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              {(
+                [
+                  { id: 'todos', label: 'Todos' },
+                  { id: 'entrada', label: 'Entradas' },
+                  { id: 'venta', label: 'Ventas' },
+                  { id: 'merma', label: 'Mermas' },
+                  { id: 'conteo', label: 'Conteos' },
+                  { id: 'traspaso', label: 'Traspasos' },
+                ] as Array<{ id: TxTypeFilter; label: string }>
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setTxFilter(opt.id)}
+                  className={`rounded-xl border px-2.5 py-1 font-bold transition-colors ${
+                    txFilter === opt.id
+                      ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200'
+                      : 'border-white/[0.07] bg-slate-900 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {subTab === 'caja' && (
           <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
             {(
               [
@@ -805,21 +1018,19 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
             ))}
           </div>
         )}
-      </div>
+        </div>
+      )}
 
       {/* TAB 1: TICKETS */}
       {subTab === 'tickets' && (
         <>
           {filteredSales.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-800 py-12 text-center text-sm text-slate-500">
-              No hay ventas en este período.
-            </div>
+            renderEmptyPeriodBox('No hay ventas en este período', sales.length)
           ) : (
             <>
               {/* Mobile Cards */}
               <div className="space-y-2.5 md:hidden">
                 {filteredSales.map((s) => {
-                  const dt = new Date(s.fecha);
                   const isDebt = (s.pendiente || 0) > 0;
                   const matchedItems = normalizedQuery
                     ? (s.items || []).filter((it) =>
@@ -858,9 +1069,7 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
                           {s.cliente || 'Cliente General'}
                         </p>
                         <p className="text-[11px] text-slate-400">
-                          {dt.toLocaleDateString('es-MX')}{' '}
-                          {dt.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })} ·{' '}
-                          {s.metodo}
+                          {renderDateTimeText(s.fecha)} · {s.metodo}
                           {business === 'drinks' && s.mesa ? ` · ${s.mesa}` : ''}
                         </p>
                         {matchedItems.length > 0 && (
@@ -913,9 +1122,12 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
               </div>
 
               {/* Desktop Table */}
-              <div className="surface-card hidden overflow-x-auto rounded-2xl border border-white/[0.07] bg-slate-900/90 md:block">
+              <div className="surface-card hidden overflow-x-clip rounded-2xl border border-white/[0.07] bg-slate-900/90 md:block">
                 <table className="w-full text-left text-xs sm:text-sm">
-                  <thead className="border-b border-slate-800 bg-slate-950/60 text-xs text-slate-400">
+                  <thead
+                    style={{ top: stickyHeight }}
+                    className="nexus-sticky-thead sticky z-10 text-xs text-slate-400"
+                  >
                     <tr>
                       <th className="p-3">Folio / Fecha</th>
                       <th className="p-3">Cliente</th>
@@ -927,7 +1139,6 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
                   </thead>
                   <tbody className="divide-y divide-slate-800 text-slate-200">
                     {filteredSales.map((s) => {
-                      const dt = new Date(s.fecha);
                       const isDebt = (s.pendiente || 0) > 0;
                       const matchedItems = normalizedQuery
                         ? (s.items || []).filter((it) =>
@@ -941,11 +1152,7 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
                               {getFormattedTicketCode(s)}
                             </span>
                             <span className="text-[11px] text-slate-400">
-                              {dt.toLocaleDateString('es-MX')}{' '}
-                              {dt.toLocaleTimeString('es-MX', {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
+                              {renderDateTimeText(s.fecha)}
                             </span>
                           </td>
                           <td className="p-3 font-medium text-white">
@@ -1062,13 +1269,16 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
           </div>
 
           {filteredProductTransactions.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-800 py-12 text-center text-sm text-slate-500">
-              No hay movimientos de productos en este período.
-            </div>
+            renderEmptyPeriodBox(
+              normalizedQuery
+                ? `No hay movimientos de "${search.trim()}" en este período`
+                : 'No hay movimientos de productos en este período',
+              allTimeMatchingTxCount || allProductTransactionsAllTime.length
+            )
           ) : (
             <div className="space-y-2">
               {filteredProductTransactions.map((tx) => {
-                const dt = new Date(tx.fecha);
+                const isTransfer = tx.kind === 'traspaso';
                 const isIn = tx.delta > 0;
                 const badgeClass =
                   tx.kind === 'entrada'
@@ -1077,7 +1287,9 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
                       ? 'border-indigo-500/35 bg-indigo-500/15 text-indigo-300'
                       : tx.kind === 'merma'
                         ? 'border-rose-500/35 bg-rose-500/15 text-rose-300'
-                        : 'border-cyan-500/35 bg-cyan-500/15 text-cyan-300';
+                        : tx.kind === 'traspaso'
+                          ? 'border-amber-500/35 bg-amber-500/15 text-amber-300'
+                          : 'border-cyan-500/35 bg-cyan-500/15 text-cyan-300';
                 return (
                   <div
                     key={tx.id}
@@ -1086,12 +1298,16 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
                     <div className="flex min-w-0 items-center gap-3">
                       <div
                         className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
-                          isIn
-                            ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-400'
-                            : 'border-rose-500/30 bg-rose-500/15 text-rose-400'
+                          isTransfer
+                            ? 'border-amber-500/30 bg-amber-500/15 text-amber-300'
+                            : isIn
+                              ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-400'
+                              : 'border-rose-500/30 bg-rose-500/15 text-rose-400'
                         }`}
                       >
-                        {isIn ? (
+                        {isTransfer ? (
+                          <ArrowLeftRight className="h-4 w-4" />
+                        ) : isIn ? (
                           <PackagePlus className="h-4 w-4" />
                         ) : (
                           <PackageMinus className="h-4 w-4" />
@@ -1109,14 +1325,22 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
                               {tx.location}
                             </span>
                           )}
+                          {tx.isUnlimited && (
+                            <span className="rounded-md border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-400">
+                              Ilimitado
+                            </span>
+                          )}
                         </div>
-                        <p className="mt-0.5 truncate text-xs font-bold text-white sm:text-sm">
+                        <button
+                          type="button"
+                          onClick={() => setSearch(tx.productName)}
+                          title="Filtrar solo este producto"
+                          className="mt-0.5 block max-w-full truncate text-left text-xs font-bold text-white hover:text-cyan-300 sm:text-sm"
+                        >
                           {tx.productName}
-                        </p>
+                        </button>
                         <p className="truncate text-[11px] text-slate-400">
-                          {dt.toLocaleDateString('es-MX')}{' '}
-                          {dt.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })}{' '}
-                          · {tx.detail}
+                          {renderDateTimeText(tx.fecha)} · {tx.detail}
                         </p>
                       </div>
                     </div>
@@ -1124,10 +1348,18 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
                     <div className="flex shrink-0 items-center gap-2">
                       <span
                         className={`font-mono text-sm font-extrabold tabular-nums sm:text-base ${
-                          isIn ? 'text-emerald-400' : 'text-rose-400'
+                          isTransfer
+                            ? 'text-amber-300'
+                            : isIn
+                              ? 'text-emerald-400'
+                              : 'text-rose-400'
                         }`}
                       >
-                        {tx.delta > 0 ? `+${tx.delta}` : tx.delta} pzs
+                        {isTransfer
+                          ? `${tx.qtyMoved} pzs`
+                          : tx.delta > 0
+                            ? `+${tx.delta} pzs`
+                            : `${tx.delta} pzs`}
                       </span>
                       {tx.saleId && (
                         <button
@@ -1153,15 +1385,15 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
       {subTab === 'abonos' && (
         <>
           {filteredAbonos.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-800 py-12 text-center text-sm text-slate-500">
-              No hay abonos registrados en este período.
-            </div>
+            renderEmptyPeriodBox(
+              'No hay abonos registrados en este período',
+              cajaMovs.filter((m) => isAbonoMovimiento(m)).length
+            )
           ) : (
             <>
               {/* Mobile Cards */}
               <div className="space-y-2.5 md:hidden">
                 {filteredAbonos.map((m) => {
-                  const dt = new Date(m.fecha);
                   const custName = parseAbonoCustomerName(m);
                   const methodLabel =
                     m.metodo === 'Transferencia' ? 'SPEI' : m.metodo || 'Efectivo';
@@ -1177,12 +1409,8 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
                         <div className="min-w-0">
                           <p className="truncate text-sm font-bold text-white">{custName}</p>
                           <p className="text-[11px] text-slate-400">
-                            {dt.toLocaleDateString('es-MX')}{' '}
-                            {dt.toLocaleTimeString('es-MX', {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}{' '}
-                            · <span className="font-semibold text-indigo-300">{methodLabel}</span>
+                            {renderDateTimeText(m.fecha)} ·{' '}
+                            <span className="font-semibold text-indigo-300">{methodLabel}</span>
                           </p>
                         </div>
                         <span className="shrink-0 font-mono text-base font-extrabold text-emerald-400 tabular-nums">
@@ -1231,22 +1459,24 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
               </div>
 
               {/* Desktop Table */}
-              <div className="surface-card hidden overflow-x-auto rounded-2xl border border-white/[0.07] bg-slate-900/90 md:block">
+              <div className="surface-card hidden overflow-x-clip rounded-2xl border border-white/[0.07] bg-slate-900/90 md:block">
                 <table className="w-full text-left text-xs sm:text-sm">
-                  <thead className="border-b border-slate-800 bg-slate-950/60 text-xs text-slate-400">
+                  <thead
+                    style={{ top: stickyHeight }}
+                    className="nexus-sticky-thead sticky z-10 text-xs text-slate-400"
+                  >
                     <tr>
-                      <th className="p-3">Fecha</th>
-                      <th className="p-3">Cliente</th>
-                      <th className="p-3">Método</th>
-                      <th className="p-3 text-right">Antes</th>
-                      <th className="p-3 text-right">Abonó</th>
-                      <th className="p-3 text-right">Después</th>
-                      <th className="p-3 text-center">WhatsApp</th>
+                      <th className="px-2.5 py-3">Fecha</th>
+                      <th className="px-2.5 py-3">Cliente</th>
+                      <th className="px-2.5 py-3">Método</th>
+                      <th className="px-2.5 py-3 text-right">Antes</th>
+                      <th className="px-2.5 py-3 text-right">Abonó</th>
+                      <th className="px-2.5 py-3 text-right">Después</th>
+                      <th className="px-2.5 py-3 text-center">WhatsApp</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800 text-slate-200">
                     {filteredAbonos.map((m) => {
-                      const dt = new Date(m.fecha);
                       const custName = parseAbonoCustomerName(m);
                       const methodLabel =
                         m.metodo === 'Transferencia' ? 'SPEI' : m.metodo || 'Efectivo';
@@ -1257,15 +1487,7 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
                       return (
                         <tr key={m.id} className="hover:bg-slate-800/40">
                           <td className="p-3 text-xs text-slate-400">
-                            <span className="block font-medium text-slate-200">
-                              {dt.toLocaleDateString('es-MX')}
-                            </span>
-                            <span className="text-[11px]">
-                              {dt.toLocaleTimeString('es-MX', {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}
-                            </span>
+                            {renderDateTimeText(m.fecha)}
                           </td>
                           <td className="p-3 font-semibold text-white">{custName}</td>
                           <td className="p-3 text-xs text-indigo-300">{methodLabel}</td>
@@ -1351,13 +1573,13 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
           </div>
 
           {filteredCajaMovements.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-800 py-12 text-center text-sm text-slate-500">
-              No hay movimientos ni gastos en este período.
-            </div>
+            renderEmptyPeriodBox(
+              'No hay movimientos ni gastos en este período',
+              cajaMovs.length + expenses.length
+            )
           ) : (
             <div className="space-y-2">
               {filteredCajaMovements.map((mv) => {
-                const dt = new Date(mv.fecha);
                 const isIn = mv.direction === 'in';
                 const badgeClass =
                   mv.kind === 'abono'
@@ -1403,9 +1625,7 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
                           {mv.title}
                         </p>
                         <p className="truncate text-[11px] text-slate-400">
-                          {dt.toLocaleDateString('es-MX')}{' '}
-                          {dt.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })}{' '}
-                          · {mv.subtitle}
+                          {renderDateTimeText(mv.fecha)} · {mv.subtitle}
                         </p>
                       </div>
                     </div>
@@ -1424,6 +1644,42 @@ export const HistorialView: React.FC<HistorialViewProps> = ({
             </div>
           )}
         </>
+      )}
+
+      {pendingAbonoWa && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-sm space-y-4 rounded-3xl border border-slate-800 bg-slate-900 p-5">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+              <div>
+                <h3 className="font-display text-sm font-bold text-emerald-400">
+                  Enviar Comprobante
+                </h3>
+                <p className="text-xs font-semibold text-white">
+                  {pendingAbonoWa.customerName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingAbonoWa(null)}
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <WhatsAppSendBlock
+              customerId={pendingAbonoWa.customerId}
+              customerName={pendingAbonoWa.customerName}
+              savedPhone={null}
+              defaultExpanded
+              onSend={(phone) => {
+                openWhatsAppUrl(pendingAbonoWa.message, phone);
+                setPendingAbonoWa(null);
+              }}
+              onSaveCustomerPhone={onSaveCustomerPhone}
+              resetKey={pendingAbonoWa.mov.id}
+            />
+          </div>
+        </div>
       )}
     </section>
   );

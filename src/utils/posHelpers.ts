@@ -54,22 +54,51 @@ export function normalizeTxt(str: unknown): string {
     .replace(/[\u0300-\u036f]/g, '');
 }
 
-export function getLocalDateKey(input: Date | string): string {
-  const d = typeof input === 'string' ? new Date(input) : input;
-  if (Number.isNaN(d.getTime())) return '';
+export function parseFlexibleDate(input: unknown): Date | null {
+  if (!input) return null;
+  if (input instanceof Date) {
+    return Number.isNaN(input.getTime()) ? null : input;
+  }
+  if (typeof input === 'number') {
+    const ms = input < 1e12 ? input * 1000 : input;
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  if (typeof input === 'string') {
+    const d = new Date(input);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  if (typeof input === 'object') {
+    const obj = input as { toDate?: () => Date; seconds?: number; nanoseconds?: number };
+    if (typeof obj.toDate === 'function') {
+      const d = obj.toDate();
+      return d instanceof Date && !Number.isNaN(d.getTime()) ? d : null;
+    }
+    if (typeof obj.seconds === 'number') {
+      const ms = obj.seconds * 1000 + Math.floor((obj.nanoseconds || 0) / 1e6);
+      const d = new Date(ms);
+      return Number.isNaN(d.getTime()) ? null : d;
+    }
+  }
+  return null;
+}
+
+export function getLocalDateKey(input: Date | string | unknown): string {
+  const d = parseFlexibleDate(input);
+  if (!d) return '';
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
 }
 
-export function getEarliestDate(dates: (Date | string | undefined | null)[]): Date | null {
+export function getEarliestDate(dates: unknown[]): Date | null {
   let minTs = Infinity;
   for (const raw of dates) {
-    if (!raw) continue;
-    const d = typeof raw === 'string' ? new Date(raw) : raw;
+    const d = parseFlexibleDate(raw);
+    if (!d) continue;
     const t = d.getTime();
-    if (!Number.isNaN(t) && t < minTs) {
+    if (t < minTs) {
       minTs = t;
     }
   }
@@ -78,7 +107,18 @@ export function getEarliestDate(dates: (Date | string | undefined | null)[]): Da
 
 export function formatCurrency(amount: number): string {
   const num = Number.isFinite(amount) ? amount : 0;
-  return `$${num.toFixed(2)}`;
+  const sign = num < 0 ? '-' : '';
+  const absFormatted = Math.abs(num).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  return `${sign}$${absFormatted}`;
+}
+
+export function formatQtyLabel(qty: number): string {
+  if (!Number.isFinite(qty) || qty <= 0) return '0';
+  if (Number.isInteger(qty)) return String(qty);
+  return parseFloat(qty.toFixed(3)).toString();
 }
 
 export function getSalePrice(p: Partial<Product> | undefined): number {
@@ -113,7 +153,7 @@ export function isItemPrepared(p: Partial<Product> | undefined): boolean {
   return p.isPrepared === true || p.isPrepared === 'true';
 }
 
-export function getComboAvailableStock(combo: Partial<Product>, allProducts: Product[]): number {
+function getComboAvailableStock(combo: Partial<Product>, allProducts: Product[]): number {
   if (!combo.comboItems || combo.comboItems.length === 0) return 0;
   let minAvailable = Infinity;
   for (const comp of combo.comboItems) {
@@ -132,8 +172,58 @@ export function getEffectiveStock(p: Product, allProducts: Product[]): number {
   return Number(p.stockTotal || 0);
 }
 
+const FOLIO_SEQ_STORAGE_PREFIX = 'nexus_last_folio_seq_';
+
+export function getNextConsecutiveTicketFolio(
+  business: BusinessId,
+  existingSales: Partial<Sale>[]
+): { folio: string; folioSeq: number } {
+  const existingFolios = new Set<string>();
+  let maxSeq = 0;
+
+  for (const s of existingSales) {
+    if (typeof s.folioSeq === 'number' && Number.isFinite(s.folioSeq) && s.folioSeq > maxSeq) {
+      maxSeq = Math.floor(s.folioSeq);
+    }
+    const rawFolio = (s.folio || '').trim().toUpperCase();
+    if (rawFolio) {
+      existingFolios.add(rawFolio);
+      const m = /^T-(\d{1,4})$/.exec(rawFolio);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (Number.isFinite(n) && n > maxSeq) {
+          maxSeq = n;
+        }
+      }
+    }
+  }
+
+  let storedSeq = 0;
+  try {
+    const raw = localStorage.getItem(`${FOLIO_SEQ_STORAGE_PREFIX}${business}`);
+    const parsed = raw ? parseInt(raw, 10) : 0;
+    if (Number.isFinite(parsed) && parsed > 0) storedSeq = parsed;
+  } catch {
+    // ignore storage errors
+  }
+
+  let nextSeq = Math.max(maxSeq, storedSeq) + 1;
+  const formatFolio = (n: number) => `T-${String(n).padStart(4, '0')}`;
+  while (existingFolios.has(formatFolio(nextSeq))) {
+    nextSeq += 1;
+  }
+
+  try {
+    localStorage.setItem(`${FOLIO_SEQ_STORAGE_PREFIX}${business}`, String(nextSeq));
+  } catch {
+    // ignore storage errors
+  }
+
+  return { folio: formatFolio(nextSeq), folioSeq: nextSeq };
+}
+
 export function getFormattedTicketCode(sale: Partial<Sale> | undefined): string {
-  if (!sale) return 'T-00000';
+  if (!sale) return 'T-0001';
   if (sale.folio) return sale.folio;
   let hash = 0;
   const str = sale.id || '1';
@@ -160,7 +250,7 @@ export async function sha256Hex(value: string): Promise<string> {
   return `fb_${(h1 >>> 0).toString(16).padStart(8, '0')}`;
 }
 
-export function getDefaultStorageLocations(business: BusinessId): string[] {
+function getDefaultStorageLocations(business: BusinessId): string[] {
   return business === 'drinks'
     ? ['Refri / Barra', 'Mi Casa', 'Casa de mi Papá']
     : ['Mostrador / Tienda', 'Mi Casa', 'Bodega'];
@@ -300,7 +390,7 @@ export function getDefaultSecurityConfig(business: BusinessId): SecurityConfig {
   };
 }
 
-export interface PepsDeductionResult {
+interface PepsDeductionResult {
   unitCost: number;
   totalCost: number;
   loteDeductions: LoteDeduction[];
@@ -451,41 +541,6 @@ export function computePepsDeduction(
     totalCost,
     loteDeductions,
     batchUpdates,
-  };
-}
-
-export function getActivePepsValuation(
-  product: Product,
-  allEntradas: Entrada[]
-): { stock: number; warehouseValue: number; oldestUnitCost: number } {
-  const stock = Math.max(0, Number(product.stockTotal || 0));
-  if (stock === 0 || isItemUnlimited(product)) {
-    return { stock, warehouseValue: 0, oldestUnitCost: getCostPrice(product) };
-  }
-
-  const productBatches = getReconciledProductBatches(product, allEntradas).filter(
-    (b) => b.qtyRemaining > 0
-  );
-
-  let countedStock = 0;
-  let value = 0;
-  let oldestCost = getCostPrice(product);
-
-  productBatches.forEach((b, idx) => {
-    if (idx === 0) oldestCost = b.unitCost;
-    const usable = Math.min(b.qtyRemaining, Math.max(0, stock - countedStock));
-    value += usable * b.unitCost;
-    countedStock += usable;
-  });
-
-  if (countedStock < stock) {
-    value += (stock - countedStock) * getCostPrice(product);
-  }
-
-  return {
-    stock,
-    warehouseValue: value,
-    oldestUnitCost: oldestCost,
   };
 }
 
@@ -670,13 +725,15 @@ export function buildDebtWhatsAppMessage(
 
 export function openWhatsAppUrl(message: string, phone?: string | null): void {
   const clean = phone ? phone.replace(/\D/g, '') : '';
+  const targetPhone =
+    clean.length === 12 && clean.startsWith('52') ? clean : `52${clean}`;
   const query =
     clean.length >= 10
-      ? `phone=52${clean}&text=${encodeURIComponent(message)}`
+      ? `phone=${targetPhone}&text=${encodeURIComponent(message)}`
       : `text=${encodeURIComponent(message)}`;
   const webUrl =
     clean.length >= 10
-      ? `https://wa.me/52${clean}?text=${encodeURIComponent(message)}`
+      ? `https://wa.me/${targetPhone}?text=${encodeURIComponent(message)}`
       : `https://wa.me/?text=${encodeURIComponent(message)}`;
 
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';

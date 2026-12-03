@@ -1,12 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Banknote,
   Barcode,
+  Check,
   ChevronUp,
+  CreditCard,
   Eye,
   Filter,
   HandCoins,
   Infinity as InfinityIcon,
+  Landmark,
   Minus,
   Percent,
   Plus,
@@ -57,59 +61,25 @@ interface VentaViewProps {
   onOpenCustomerAccount?: (customerId: string) => void;
 }
 
-interface CategoryStyle {
-  borderClass: string;
-  dotClass: string;
-  labelClass: string;
-}
-
-const CATEGORY_PALETTE: CategoryStyle[] = [
-  {
-    borderClass: 'border-indigo-400/35 hover:border-indigo-400/75',
-    dotClass: 'bg-indigo-400/80',
-    labelClass: 'text-slate-400',
-  },
-  {
-    borderClass: 'border-cyan-400/35 hover:border-cyan-400/75',
-    dotClass: 'bg-cyan-400/80',
-    labelClass: 'text-slate-400',
-  },
-  {
-    borderClass: 'border-emerald-400/35 hover:border-emerald-400/75',
-    dotClass: 'bg-emerald-400/80',
-    labelClass: 'text-slate-400',
-  },
-  {
-    borderClass: 'border-sky-400/35 hover:border-sky-400/75',
-    dotClass: 'bg-sky-400/80',
-    labelClass: 'text-slate-400',
-  },
-  {
-    borderClass: 'border-violet-400/35 hover:border-violet-400/75',
-    dotClass: 'bg-violet-400/80',
-    labelClass: 'text-slate-400',
-  },
+const DOT_TONES = [
+  'bg-indigo-400',
+  'bg-emerald-400',
+  'bg-amber-400',
+  'bg-cyan-400',
+  'bg-rose-400',
 ];
 
-const COMBO_CATEGORY_STYLE: CategoryStyle = {
-  borderClass: 'border-indigo-400/45 hover:border-indigo-400/85',
-  dotClass: 'bg-indigo-400',
-  labelClass: 'text-indigo-400',
-};
-
-function getCategoryStyle(categoryName: string | undefined, categories: string[], isCombo?: boolean): CategoryStyle {
-  if (isCombo) return COMBO_CATEGORY_STYLE;
+function getCategoryDot(categoryName: string | undefined, categories: string[], isCombo?: boolean): string {
+  if (isCombo) return 'bg-indigo-400';
   const clean = normalizeTxt((categoryName || '').trim());
-  if (!clean) return CATEGORY_PALETTE[0];
+  if (!clean) return DOT_TONES[0];
   const idx = categories.findIndex((c) => normalizeTxt(c) === clean);
-  if (idx >= 0) {
-    return CATEGORY_PALETTE[idx % CATEGORY_PALETTE.length];
-  }
+  if (idx >= 0) return DOT_TONES[idx % DOT_TONES.length];
   let hash = 0;
   for (let i = 0; i < clean.length; i++) {
     hash = (hash * 31 + clean.charCodeAt(i)) >>> 0;
   }
-  return CATEGORY_PALETTE[hash % CATEGORY_PALETTE.length];
+  return DOT_TONES[hash % DOT_TONES.length];
 }
 
 export const VentaView: React.FC<VentaViewProps> = ({
@@ -146,6 +116,15 @@ export const VentaView: React.FC<VentaViewProps> = ({
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [showDiscountRow, setShowDiscountRow] = useState(false);
   const [showNoteRow, setShowNoteRow] = useState(false);
+
+  useEffect(() => {
+    if (
+      activeCategory !== 'Todos' &&
+      !categories.some((c) => normalizeTxt(c) === normalizeTxt(activeCategory))
+    ) {
+      setActiveCategory('Todos');
+    }
+  }, [activeCategory, categories]);
 
   const popularityMap = useMemo(() => {
     const map: Record<string, number> = {};
@@ -240,7 +219,6 @@ export const VentaView: React.FC<VentaViewProps> = ({
 
   const renderCartExtras = (compactMode = false) => (
     <div className="space-y-2">
-      {/* Compact quick toggles for Discount & Order Note */}
       <div className="flex items-center gap-1.5">
         <button
           type="button"
@@ -321,7 +299,7 @@ export const VentaView: React.FC<VentaViewProps> = ({
             type="text"
             value={orderNote}
             onChange={(e) => onChangeOrderNote(e.target.value)}
-            placeholder="Nota del pedido (ej. Sin hielo, Para llevar)..."
+            placeholder="Nota del pedido..."
             className="h-9 min-w-0 flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
           />
           {orderNote && (
@@ -342,11 +320,58 @@ export const VentaView: React.FC<VentaViewProps> = ({
     </div>
   );
 
+  const renderQuickMethodBar = (onPickMethod: (method: PaymentMethod) => void) => (
+    <div
+      className={`grid gap-1.5 ${
+        selectedCustomerId !== 'General' ? 'grid-cols-4' : 'grid-cols-3'
+      }`}
+    >
+      <button
+        type="button"
+        disabled={cart.length === 0 || isSubmitting}
+        onClick={() => onPickMethod('Efectivo')}
+        className="flex h-8 items-center justify-center gap-1 rounded-xl border border-slate-800 bg-slate-950 text-[11px] font-semibold text-slate-300 transition-colors hover:border-emerald-500/40 hover:text-emerald-400 disabled:opacity-40"
+      >
+        <Banknote className="h-3 w-3 shrink-0" />
+        <span>Efectivo</span>
+      </button>
+      <button
+        type="button"
+        disabled={cart.length === 0 || isSubmitting}
+        onClick={() => onPickMethod('Tarjeta')}
+        className="flex h-8 items-center justify-center gap-1 rounded-xl border border-slate-800 bg-slate-950 text-[11px] font-semibold text-slate-300 transition-colors hover:border-indigo-500/40 hover:text-indigo-400 disabled:opacity-40"
+      >
+        <CreditCard className="h-3 w-3 shrink-0" />
+        <span>Tarjeta</span>
+      </button>
+      <button
+        type="button"
+        disabled={cart.length === 0 || isSubmitting}
+        onClick={() => onPickMethod('Transferencia')}
+        className="flex h-8 items-center justify-center gap-1 rounded-xl border border-cyan-500/25 bg-cyan-500/10 text-[11px] font-semibold text-cyan-400 transition-colors hover:border-cyan-400/50 hover:bg-cyan-500/20 disabled:opacity-40"
+      >
+        <Landmark className="h-3 w-3 shrink-0" />
+        <span>SPEI</span>
+      </button>
+      {selectedCustomerId !== 'General' && (
+        <button
+          type="button"
+          disabled={cart.length === 0 || isSubmitting}
+          onClick={() => onPickMethod('Crédito')}
+          className="flex h-8 items-center justify-center gap-1 rounded-xl border border-amber-500/30 bg-amber-500/10 text-[11px] font-semibold text-amber-300 transition-colors hover:border-amber-400/60 hover:bg-amber-500/20 disabled:opacity-40"
+        >
+          <HandCoins className="h-3 w-3 shrink-0" />
+          <span>Fiado</span>
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <section className="flex flex-1 flex-col overflow-hidden md:flex-row">
       {/* Left / Main Catalog Area */}
       <div className="flex flex-1 flex-col overflow-hidden border-slate-800 p-2.5 sm:p-4 md:border-r">
-        {/* Top Controls Row: Customer First, Product Search Below */}
+        {/* Top Controls Row */}
         <div className="z-20 mb-2.5 flex shrink-0 flex-col gap-2">
           {/* Mobile Row 1: Customer Picker + Top Cobrar Button */}
           <div className="flex items-center gap-1.5 md:hidden">
@@ -423,7 +448,7 @@ export const VentaView: React.FC<VentaViewProps> = ({
               type="button"
               onClick={onOpenCustomItem}
               className="btn-premium-amber flex h-10 shrink-0 items-center gap-1 rounded-xl px-3 text-xs font-bold text-white transition-all whitespace-nowrap sm:h-11 sm:px-3.5"
-              title="Venta libre"
+              title="Concepto libre"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>Libre</span>
@@ -454,68 +479,74 @@ export const VentaView: React.FC<VentaViewProps> = ({
                 <Filter className="h-4 w-4" />
               </button>
               {catOpen && (
-                <div className="absolute right-0 top-[calc(100%+6px)] z-50 max-h-60 w-52 overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900 p-1.5 shadow-2xl">
-                  {['Todos', ...categories].map((cat) => {
-                    const dotClass =
-                      cat === 'Todos'
-                        ? 'bg-slate-400'
-                        : getCategoryStyle(cat, categories).dotClass;
-                    return (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() => {
-                          setActiveCategory(cat);
-                          setCatOpen(false);
-                        }}
-                        className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium transition-colors ${
-                          activeCategory === cat
-                            ? 'bg-indigo-600 text-white'
-                            : 'text-slate-200 hover:bg-slate-800'
-                        }`}
-                      >
-                        <span className={`h-2 w-2 shrink-0 rounded-full ${dotClass}`} />
-                        <span className="truncate">{cat}</span>
-                      </button>
-                    );
-                  })}
-                </div>
+                <>
+                  <div
+                    className="fixed inset-0 z-40"
+                    onClick={() => setCatOpen(false)}
+                    aria-hidden="true"
+                  />
+                  <div className="nexus-popover nexus-pop-in absolute right-0 top-[calc(100%+6px)] z-50 max-h-64 w-56 overflow-y-auto rounded-2xl border p-1.5">
+                    {['Todos', ...categories].map((cat) => {
+                      const dotClass =
+                        cat === 'Todos' ? 'bg-slate-400' : getCategoryDot(cat, categories);
+                      const isSel = activeCategory === cat;
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => {
+                            setActiveCategory(cat);
+                            setCatOpen(false);
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium transition-colors ${
+                            isSel
+                              ? 'btn-premium-indigo font-semibold text-white'
+                              : 'text-slate-200 hover:bg-slate-800/80'
+                          }`}
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span className={`h-2 w-2 shrink-0 rounded-full ${dotClass}`} />
+                            <span className="truncate">{cat}</span>
+                          </span>
+                          {isSel && <Check className="h-3.5 w-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
               )}
             </div>
           </div>
 
-          {/* Desktop 1-Click Horizontal Category Bar */}
-          <div className="hidden items-center gap-1.5 overflow-x-auto pb-0.5 md:flex">
-            {['Todos', ...categories].map((cat) => {
-              const active = activeCategory === cat;
-              const catAccent = cat === 'Todos' ? null : getCategoryStyle(cat, categories);
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setActiveCategory(cat)}
-                  className={`flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
-                    active
-                      ? 'border-indigo-500 bg-indigo-600 text-white shadow-sm'
-                      : 'border-slate-800 bg-slate-900/90 text-slate-300 hover:border-slate-700 hover:text-white'
-                  }`}
-                >
-                  {catAccent && (
-                    <span
-                      className={`h-2 w-2 shrink-0 rounded-full ${
-                        active ? 'bg-white' : catAccent.dotClass
-                      }`}
-                    />
-                  )}
-                  <span>{cat}</span>
-                </button>
-              );
-            })}
+          {/* Desktop 1-Click Horizontal Category Bar + Catalog Counter */}
+          <div className="hidden items-center justify-between gap-3 md:flex">
+            <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5">
+              {['Todos', ...categories].map((cat) => {
+                const active = activeCategory === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setActiveCategory(cat)}
+                    className={`flex h-8 shrink-0 items-center rounded-xl border px-3 text-xs font-semibold transition-all whitespace-nowrap ${
+                      active
+                        ? 'btn-premium-indigo border-transparent text-white'
+                        : 'border-white/[0.08] bg-slate-900/80 text-slate-300 hover:border-indigo-400/35 hover:text-white'
+                    }`}
+                  >
+                    <span>{cat}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <span className="shrink-0 text-[11px] font-medium text-slate-400 tabular-nums">
+              {filteredProducts.length} {filteredProducts.length === 1 ? 'artículo' : 'artículos'}
+            </span>
           </div>
         </div>
 
-        {/* Product Grid: 3 cards horizontally on mobile, scaling cleanly on desktop */}
-        <div className="flex-1 overflow-y-auto pb-2">
+        {/* Pro Product Grid */}
+        <div className="flex-1 overflow-y-auto pb-2 pr-0.5">
           {filteredProducts.length === 0 ? (
             <div className="flex h-48 flex-col items-center justify-center rounded-2xl border border-dashed border-slate-800 text-center">
               <p className="text-sm font-semibold text-slate-400">Sin productos</p>
@@ -524,14 +555,13 @@ export const VentaView: React.FC<VentaViewProps> = ({
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-3 gap-2 sm:grid-cols-3 sm:gap-2.5 lg:grid-cols-4 xl:grid-cols-5">
+            <div className="grid grid-cols-3 gap-2 sm:grid-cols-3 sm:gap-3 lg:grid-cols-4 xl:grid-cols-5">
               {filteredProducts.map((p) => {
                 const combo = isItemCombo(p);
                 const stock = getEffectiveStock(p, products);
                 const unlimited = isItemUnlimited(p);
                 const low = !p.isRecipe && !unlimited && stock <= (combo ? 2 : p.stockMinimo || 5);
                 const empty = !p.isRecipe && !unlimited && stock <= 0;
-                const catStyle = getCategoryStyle(p.categoria, categories, combo);
                 const cartInfo = cartInfoByProdId[p.id];
                 const inCartQty = cartInfo?.qty || 0;
 
@@ -540,20 +570,19 @@ export const VentaView: React.FC<VentaViewProps> = ({
                     <button
                       type="button"
                       onClick={() => handlePickProduct(p)}
-                      className={`surface-card group flex h-full min-h-[86px] w-full flex-col justify-between rounded-xl border p-2.5 text-left transition-all active:scale-[0.98] sm:min-h-[102px] sm:p-3 ${
+                      className={`surface-card group flex h-full min-h-[94px] w-full flex-col justify-between rounded-2xl border p-2.5 text-left sm:min-h-[114px] sm:p-3.5 ${
                         inCartQty > 0
-                          ? 'border-emerald-400/75 bg-emerald-950/20 ring-1 ring-emerald-400/35'
-                          : `${catStyle.borderClass} ${empty ? 'bg-rose-950/10' : 'bg-slate-900/90 hover:bg-slate-800/75'}`
+                          ? 'border-emerald-500/70 bg-emerald-500/[0.08] ring-1 ring-emerald-500/30'
+                          : empty
+                            ? 'pos-product-card border-white/[0.06] bg-slate-900/50 opacity-65 hover:border-rose-400/40 hover:opacity-100'
+                            : 'pos-product-card border-white/[0.08] bg-slate-900/90 hover:-translate-y-0.5 hover:border-indigo-400/45 hover:bg-slate-900'
                       }`}
                     >
-                      <div className={`w-full space-y-1 ${inCartQty > 0 ? 'pr-9' : ''}`}>
-                        <span
-                          className={`hidden items-center gap-1.5 truncate text-[10px] font-semibold sm:flex ${catStyle.labelClass}`}
-                        >
-                          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${catStyle.dotClass}`} />
-                          <span className="truncate">{combo ? 'Combo' : p.categoria || 'General'}</span>
+                      <div className={`w-full space-y-1 ${inCartQty > 0 ? 'pr-12 sm:pr-14' : ''}`}>
+                        <span className="hidden truncate text-[11px] font-medium text-slate-400 sm:block">
+                          {combo ? 'Combo' : p.categoria || 'General'}
                         </span>
-                        <span className="line-clamp-2 text-[11px] font-semibold leading-tight text-slate-100 sm:text-xs sm:leading-snug">
+                        <span className="line-clamp-2 font-display text-[11.5px] font-semibold leading-snug text-slate-100 sm:text-[13.5px]">
                           {p.nombre}
                         </span>
                         {combo && (
@@ -562,30 +591,31 @@ export const VentaView: React.FC<VentaViewProps> = ({
                           </span>
                         )}
                       </div>
-                      <div className="mt-2 flex w-full items-end justify-between gap-1">
+
+                      <div className="mt-2.5 flex w-full items-baseline justify-between gap-1.5 border-t border-white/[0.06] pt-2">
                         <span
-                          className={`truncate font-mono text-[10px] tabular-nums sm:text-[11px] ${
+                          className={`whitespace-nowrap text-[10px] tabular-nums sm:text-[11px] ${
                             empty
-                              ? 'font-bold text-rose-400'
+                              ? 'font-semibold text-rose-400/90'
                               : low
-                                ? 'font-bold text-amber-400'
-                                : 'text-slate-400'
+                                ? 'font-semibold text-amber-400'
+                                : 'font-medium text-slate-400'
                           }`}
                         >
                           {unlimited ? (
-                            <InfinityIcon className="h-3 w-3 text-amber-400 sm:h-3.5 sm:w-3.5" />
+                            <InfinityIcon className="h-3.5 w-3.5 text-amber-400" />
                           ) : empty ? (
-                            <span>
-                              0 <span className="hidden sm:inline">Agotado</span>
-                            </span>
+                            'Agotado'
                           ) : (
-                            <span>
-                              {stock}
-                              <span className="hidden sm:inline">{low ? ' Bajo' : ' pzs'}</span>
-                            </span>
+                            <>
+                              <span className="sm:hidden">{stock}</span>
+                              <span className="hidden sm:inline">
+                                {low ? `Bajo · ${stock}` : `${stock} pzs`}
+                              </span>
+                            </>
                           )}
                         </span>
-                        <span className="shrink-0 font-mono text-[11px] font-bold text-indigo-400 tabular-nums sm:text-xs">
+                        <span className="shrink-0 font-display text-xs font-bold tracking-tight text-indigo-400 tabular-nums sm:text-[15px]">
                           {formatCurrency(getSalePrice(p))}
                         </span>
                       </div>
@@ -600,11 +630,22 @@ export const VentaView: React.FC<VentaViewProps> = ({
                             onUpdateQty(cartInfo.lastIndex, -1);
                           }}
                           aria-label={`Quitar 1 de ${p.nombre}`}
-                          className="flex h-5 w-5 items-center justify-center bg-emerald-700/80 hover:bg-rose-600"
+                          className="flex h-5 w-5 items-center justify-center bg-emerald-700/80 transition-colors hover:bg-rose-600"
                         >
                           <Minus className="h-2.5 w-2.5" />
                         </button>
-                        <span className="px-1.5 font-mono tabular-nums">x{inCartQty}</span>
+                        <span className="px-1.5 font-mono tabular-nums">{inCartQty}</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handlePickProduct(p);
+                          }}
+                          aria-label={`Sumar 1 de ${p.nombre}`}
+                          className="hidden h-5 w-5 items-center justify-center bg-emerald-700/80 transition-colors hover:bg-emerald-500 sm:flex"
+                        >
+                          <Plus className="h-2.5 w-2.5" />
+                        </button>
                       </div>
                     )}
                   </div>
@@ -616,12 +657,19 @@ export const VentaView: React.FC<VentaViewProps> = ({
       </div>
 
       {/* Desktop Right Ticket Panel */}
-      <aside className="hidden w-80 shrink-0 flex-col justify-between bg-slate-900/70 p-4 md:flex lg:w-96">
+      <aside className="nexus-ticket-aside hidden w-80 shrink-0 flex-col justify-between bg-slate-900/75 p-4 backdrop-blur-xl md:flex lg:w-96">
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="mb-3 flex items-center justify-between border-b border-slate-800 pb-2.5">
             <div className="flex items-center gap-2">
-              <ShoppingBag className="h-4 w-4 text-indigo-400" />
+              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-600/15 text-indigo-400">
+                <ShoppingBag className="h-3.5 w-3.5" />
+              </div>
               <span className="font-display text-sm font-bold text-white">Ticket</span>
+              {itemCount > 0 && (
+                <span className="font-mono text-xs font-semibold text-slate-400 tabular-nums">
+                  · {itemCount}
+                </span>
+              )}
               {business === 'drinks' && (
                 <button
                   type="button"
@@ -689,49 +737,55 @@ export const VentaView: React.FC<VentaViewProps> = ({
             )}
           </div>
 
-          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5">
+          <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
             {cart.length === 0 ? (
-              <div className="flex h-36 items-center justify-center rounded-xl border border-dashed border-slate-800 text-xs text-slate-500">
-                Toca un producto para agregarlo
+              <div className="flex h-40 flex-col items-center justify-center rounded-2xl border border-dashed border-slate-800 px-4 text-center">
+                <ShoppingBag className="mb-2 h-5 w-5 text-slate-600" />
+                <p className="text-xs font-semibold text-slate-400">Ticket listo</p>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  Toca cualquier producto o escanea un código
+                </p>
               </div>
             ) : (
-              cart.map((it, idx) => (
-                <div
-                  key={it.id}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950 p-2.5"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs font-semibold text-slate-100">{it.nombre}</p>
-                    <p className="font-mono text-[11px] text-slate-400 tabular-nums">
-                      {formatCurrency(it.price)} c/u
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => onUpdateQty(idx, -1)}
-                      aria-label="Restar"
-                      className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-800 text-slate-200 hover:bg-slate-700"
-                    >
-                      <Minus className="h-3.5 w-3.5" />
-                    </button>
-                    <span className="w-6 text-center font-mono text-xs font-bold text-white tabular-nums">
-                      {it.qty}
+              <div className="divide-y divide-slate-800/80 rounded-2xl border border-slate-800/90 bg-slate-950/60">
+                {cart.map((it, idx) => (
+                  <div
+                    key={it.id}
+                    className="flex items-center justify-between gap-2 px-3 py-2.5"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-semibold text-slate-100">{it.nombre}</p>
+                      <p className="font-mono text-[11px] text-slate-400 tabular-nums">
+                        {formatCurrency(it.price)} c/u
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onUpdateQty(idx, -1)}
+                        aria-label="Restar"
+                        className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-800 text-slate-200 transition-colors hover:bg-slate-700"
+                      >
+                        <Minus className="h-3 w-3" />
+                      </button>
+                      <span className="w-6 text-center font-mono text-xs font-bold text-white tabular-nums">
+                        {it.qty}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateQty(idx, 1)}
+                        aria-label="Sumar"
+                        className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-800 text-slate-200 transition-colors hover:bg-slate-700"
+                      >
+                        <Plus className="h-3 w-3" />
+                      </button>
+                    </div>
+                    <span className="min-w-[60px] text-right font-mono text-xs font-bold text-indigo-400 tabular-nums">
+                      {formatCurrency(it.price * it.qty)}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => onUpdateQty(idx, 1)}
-                      aria-label="Sumar"
-                      className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-800 text-slate-200 hover:bg-slate-700"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                    </button>
                   </div>
-                  <span className="min-w-[60px] text-right font-mono text-xs font-bold text-indigo-400 tabular-nums">
-                    {formatCurrency(it.price * it.qty)}
-                  </span>
-                </div>
-              ))
+                ))}
+              </div>
             )}
           </div>
         </div>
@@ -759,7 +813,7 @@ export const VentaView: React.FC<VentaViewProps> = ({
             <span className="text-xs font-semibold text-slate-400">
               Total ({itemCount} {itemCount === 1 ? 'art.' : 'arts.'})
             </span>
-            <span className="font-mono text-xl font-extrabold text-emerald-400 tabular-nums">
+            <span className="font-mono text-2xl font-extrabold text-emerald-400 tabular-nums">
               {formatCurrency(total)}
             </span>
           </div>
@@ -768,18 +822,20 @@ export const VentaView: React.FC<VentaViewProps> = ({
             type="button"
             disabled={cart.length === 0 || isSubmitting}
             onClick={() => onOpenCheckout('Efectivo')}
-            className="btn-premium-emerald flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl text-sm font-extrabold uppercase tracking-wide text-white transition-all disabled:opacity-40 disabled:shadow-none"
+            className="btn-premium-emerald flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl text-sm font-extrabold uppercase tracking-wide text-white transition-all active:scale-[0.985] disabled:opacity-40 disabled:shadow-none"
           >
             <Zap className="h-4 w-4" />
-            <span>Cobrar</span>
+            <span>{cart.length > 0 ? `Cobrar · ${formatCurrency(total)}` : 'Cobrar'}</span>
           </button>
+
+          {cart.length > 0 && renderQuickMethodBar((m) => onOpenCheckout(m))}
         </div>
       </aside>
 
       {/* Mobile Expandable Cart Sheet */}
       {mobileCartOpen && (
         <div className="fixed inset-0 z-40 flex flex-col justify-end bg-black/70 backdrop-blur-sm md:hidden">
-          <div className="max-h-[82vh] space-y-3 rounded-t-3xl border-t border-slate-800 bg-slate-900 p-4">
+          <div className="max-h-[84vh] space-y-3 rounded-t-3xl border-t border-slate-800 bg-slate-900 p-4">
             <div className="mx-auto h-1 w-10 rounded-full bg-slate-700" />
             <div className="flex items-center justify-between border-b border-slate-800 pb-2">
               <span className="font-display text-sm font-bold text-white">
@@ -805,45 +861,47 @@ export const VentaView: React.FC<VentaViewProps> = ({
               </div>
             </div>
 
-            <div className="max-h-[34vh] space-y-2 overflow-y-auto">
+            <div className="max-h-[34vh] overflow-y-auto">
               {cart.length === 0 ? (
                 <p className="py-6 text-center text-xs text-slate-500">Ticket vacío</p>
               ) : (
-                cart.map((it, idx) => (
-                  <div
-                    key={it.id}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950 p-2.5"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-semibold text-white">{it.nombre}</p>
-                      <p className="font-mono text-[11px] text-slate-400 tabular-nums">
-                        {formatCurrency(it.price)} c/u
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => onUpdateQty(idx, -1)}
-                        className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-800 text-white"
-                      >
-                        <Minus className="h-3.5 w-3.5" />
-                      </button>
-                      <span className="w-6 text-center font-mono text-xs font-bold text-white tabular-nums">
-                        {it.qty}
+                <div className="divide-y divide-slate-800/80 rounded-2xl border border-slate-800 bg-slate-950/70">
+                  {cart.map((it, idx) => (
+                    <div
+                      key={it.id}
+                      className="flex items-center justify-between gap-2 px-3 py-2.5"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-semibold text-white">{it.nombre}</p>
+                        <p className="font-mono text-[11px] text-slate-400 tabular-nums">
+                          {formatCurrency(it.price)} c/u
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => onUpdateQty(idx, -1)}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-800 text-white"
+                        >
+                          <Minus className="h-3.5 w-3.5" />
+                        </button>
+                        <span className="w-6 text-center font-mono text-xs font-bold text-white tabular-nums">
+                          {it.qty}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onUpdateQty(idx, 1)}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-800 text-white"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <span className="min-w-[56px] text-right font-mono text-xs font-bold text-indigo-400 tabular-nums">
+                        {formatCurrency(it.price * it.qty)}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => onUpdateQty(idx, 1)}
-                        className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-800 text-white"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                      </button>
                     </div>
-                    <span className="min-w-[56px] text-right font-mono text-xs font-bold text-indigo-400 tabular-nums">
-                      {formatCurrency(it.price * it.qty)}
-                    </span>
-                  </div>
-                ))
+                  ))}
+                </div>
               )}
             </div>
 
@@ -856,17 +914,23 @@ export const VentaView: React.FC<VentaViewProps> = ({
                 setMobileCartOpen(false);
                 onOpenCheckout('Efectivo');
               }}
-              className="btn-premium-emerald flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl text-xs font-extrabold uppercase tracking-wide text-white transition-all disabled:opacity-40 disabled:shadow-none"
+              className="btn-premium-emerald flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl text-xs font-extrabold uppercase tracking-wide text-white transition-all disabled:opacity-40 disabled:shadow-none"
             >
               <Zap className="h-4 w-4" />
               <span>Cobrar ({formatCurrency(total)})</span>
             </button>
+
+            {cart.length > 0 &&
+              renderQuickMethodBar((m) => {
+                setMobileCartOpen(false);
+                onOpenCheckout(m);
+              })}
           </div>
         </div>
       )}
 
-      {/* Compact Mobile Bottom Bar (sits cleanly inside visualViewport so it rises with the keyboard) */}
-      <div className="z-30 flex shrink-0 items-center justify-between gap-2 border-t border-white/[0.07] bg-slate-900/95 px-3 py-2 shadow-[0_-6px_24px_-8px_rgba(0,0,0,0.8)] backdrop-blur-xl md:hidden">
+      {/* Compact Mobile Bottom Bar */}
+      <div className="nexus-dock-bar z-30 flex shrink-0 items-center justify-between gap-2 border-t border-white/[0.07] bg-slate-900/95 px-3 py-2 shadow-[0_-6px_24px_-8px_rgba(0,0,0,0.8)] backdrop-blur-xl md:hidden">
         <button
           type="button"
           onClick={() => setMobileCartOpen((v) => !v)}

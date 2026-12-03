@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { Eye, HandCoins, Pencil, UserPlus } from 'lucide-react';
+import { Eye, HandCoins, Pencil, Trash2, UserPlus, Users } from 'lucide-react';
 import type { Customer, Sale } from '../types/pos';
 import { formatCurrency, normalizeTxt } from '../utils/posHelpers';
+import { ActionMenu, type ActionMenuItem } from '../components/ActionMenu';
 import { SearchBar } from '../components/SearchBar';
+import { useStickyOffset } from '../hooks/useStickyOffset';
 
 interface ClientesViewProps {
   customers: Customer[];
@@ -10,6 +12,7 @@ interface ClientesViewProps {
   filterMode: 'todos' | 'fiados' | 'top';
   onChangeFilterMode: (mode: 'todos' | 'fiados' | 'top') => void;
   onOpenCustomerModal: (customer?: Customer) => void;
+  onDeleteCustomer?: (customerId: string) => void;
   onOpenConsolidated: (customerId: string) => void;
   onPayDebt: (customerId: string) => void;
 }
@@ -20,10 +23,12 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
   filterMode,
   onChangeFilterMode,
   onOpenCustomerModal,
+  onDeleteCustomer,
   onOpenConsolidated,
   onPayDebt,
 }) => {
   const [search, setSearch] = useState('');
+  const { stickyRef, stickyHeight } = useStickyOffset([filterMode]);
 
   const { rows, totalPorCobrar } = useMemo(() => {
     const q = normalizeTxt(search.trim());
@@ -98,54 +103,76 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
 
   return (
     <section className="flex-1 space-y-4 overflow-y-auto p-3 sm:p-6">
-      <div className="flex flex-col justify-between gap-3 border-b border-slate-800 pb-3 sm:flex-row sm:items-center">
+      {/* Scrollable Title */}
+      <div className="flex items-center gap-3">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-indigo-500/25 bg-indigo-600/15 text-indigo-400">
+          <Users className="h-5 w-5" />
+        </div>
         <div>
-          <h2 className="font-display text-lg font-bold text-white sm:text-xl">Clientes</h2>
+          <h2 className="font-display text-lg font-bold tracking-tight text-white sm:text-xl">
+            Clientes
+          </h2>
           <p className="text-xs text-slate-400">
-            Por cobrar:{' '}
+            {rows.length} {rows.length === 1 ? 'cliente' : 'clientes'} · Por cobrar:{' '}
             <span className="font-mono font-bold text-rose-400 tabular-nums">
               {formatCurrency(totalPorCobrar)}
             </span>
           </p>
         </div>
-
-        <button
-          type="button"
-          onClick={() => onOpenCustomerModal()}
-          className="btn-premium-indigo flex h-11 items-center justify-center gap-1.5 rounded-2xl px-4 text-xs font-bold text-white whitespace-nowrap"
-        >
-          <UserPlus className="h-4 w-4" />
-          <span>Cliente</span>
-        </button>
       </div>
 
-      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-        <SearchBar
-          value={search}
-          onChange={setSearch}
-          placeholder="Buscar cliente o teléfono..."
-          className="w-full sm:max-w-md"
-        />
+      {/* Sticky Indispensable Search, Filter & Add Bar */}
+      <div
+        ref={stickyRef}
+        className="nexus-sticky-bar sticky top-0 z-20 -mx-3 flex flex-col gap-2 px-3 py-2.5 sm:-mx-6 sm:px-6 md:flex-row md:items-center md:justify-between"
+      >
+        <div className="flex items-center gap-2 md:flex-1">
+          <SearchBar
+            value={search}
+            onChange={setSearch}
+            placeholder="Buscar cliente o teléfono..."
+            className="min-w-0 flex-1 sm:max-w-md"
+          />
+          <button
+            type="button"
+            onClick={() => onOpenCustomerModal()}
+            className="btn-premium-indigo flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-2xl px-3.5 text-xs font-bold text-white whitespace-nowrap sm:h-11 md:hidden"
+          >
+            <UserPlus className="h-4 w-4" />
+            <span>Cliente</span>
+          </button>
+        </div>
 
-        <div className="flex gap-1 rounded-2xl border border-slate-800 bg-slate-900 p-1">
-          {[
-            { id: 'fiados', label: 'Fiados' },
-            { id: 'todos', label: 'Todos' },
-            { id: 'top', label: 'Mejores' },
-          ].map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => onChangeFilterMode(opt.id as 'todos' | 'fiados' | 'top')}
-              className={`min-h-[38px] flex-1 rounded-xl px-3.5 text-xs font-bold transition-colors sm:flex-initial ${
-                filterMode === opt.id
-                  ? 'bg-indigo-600 text-white'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
+        <div className="flex items-center gap-2">
+          <div className="flex flex-1 gap-1 rounded-2xl border border-slate-800 bg-slate-900 p-1 md:flex-initial">
+            {[
+              { id: 'fiados', label: 'Fiados' },
+              { id: 'todos', label: 'Todos' },
+              { id: 'top', label: 'Mejores' },
+            ].map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onChangeFilterMode(opt.id as 'todos' | 'fiados' | 'top')}
+                className={`min-h-[36px] flex-1 rounded-xl px-3.5 text-xs font-bold transition-colors sm:flex-initial ${
+                  filterMode === opt.id
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onOpenCustomerModal()}
+            className="btn-premium-indigo hidden h-11 shrink-0 items-center justify-center gap-1.5 rounded-2xl px-4 text-xs font-bold text-white whitespace-nowrap md:flex"
+          >
+            <UserPlus className="h-4 w-4" />
+            <span>Cliente</span>
+          </button>
         </div>
       </div>
 
@@ -157,71 +184,103 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
         <>
           {/* Mobile Cards */}
           <div className="space-y-2.5 md:hidden">
-            {rows.map((c) => (
-              <div
-                key={c.id}
-                className="surface-card flex items-center justify-between rounded-2xl border border-white/[0.07] bg-slate-900/90 p-3.5"
-              >
-                <div className="min-w-0 flex-1 pr-2">
-                  <p className="truncate text-sm font-bold text-white">{c.nombre}</p>
-                  <p className="mt-0.5 font-mono text-xs text-slate-400">
-                    {c.telefono || 'Sin teléfono'}
-                  </p>
-                  <p
-                    className={`mt-1 font-mono text-sm font-bold tabular-nums ${
-                      filterMode === 'top'
-                        ? 'text-indigo-400'
-                        : c.deuda > 0
-                          ? 'text-rose-400'
-                          : 'text-emerald-400'
-                    }`}
-                  >
-                    {filterMode === 'top'
-                      ? `Comprado: ${formatCurrency(c.spent)}`
-                      : c.deuda > 0
-                        ? `Debe: ${formatCurrency(c.deuda)}`
-                        : 'Al corriente'}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-1.5">
+            {rows.map((c) => {
+              const menuItems: ActionMenuItem[] = [
+                {
+                  label: 'Ver detalle',
+                  icon: <Eye className="h-3.5 w-3.5" />,
+                  onClick: () => onOpenConsolidated(c.id),
+                  tone: 'indigo',
+                },
+              ];
+              if (c.raw) {
+                menuItems.push({
+                  label: 'Editar',
+                  icon: <Pencil className="h-3.5 w-3.5" />,
+                  onClick: () => onOpenCustomerModal(c.raw),
+                  tone: 'default',
+                });
+                if (onDeleteCustomer) {
+                  menuItems.push({
+                    label: 'Eliminar',
+                    icon: <Trash2 className="h-3.5 w-3.5" />,
+                    onClick: () => onDeleteCustomer(c.id),
+                    tone: 'danger',
+                  });
+                }
+              }
+              return (
+                <div
+                  key={c.id}
+                  className="surface-card flex items-center justify-between rounded-2xl border border-white/[0.07] bg-slate-900/90 p-3.5"
+                >
                   <button
                     type="button"
                     onClick={() => onOpenConsolidated(c.id)}
-                    aria-label="Ver historial"
-                    className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-800 text-indigo-400"
+                    className="flex min-w-0 flex-1 items-center gap-3 pr-2 text-left"
                   >
-                    <Eye className="h-4 w-4" />
+                    <span
+                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border font-display text-sm font-extrabold uppercase ${
+                        c.deuda > 0
+                          ? 'border-rose-500/35 bg-rose-500/10 text-rose-400'
+                          : 'border-indigo-500/25 bg-indigo-500/10 text-indigo-400'
+                      }`}
+                    >
+                      {(c.nombre || 'C').trim().charAt(0)}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-bold text-white">{c.nombre}</p>
+                      <p className="mt-0.5 font-mono text-xs text-slate-400">
+                        {c.telefono || 'Sin teléfono'}
+                      </p>
+                      <p
+                        className={`mt-1 font-mono text-xs font-bold tabular-nums ${
+                          filterMode === 'top'
+                            ? 'text-indigo-400'
+                            : c.deuda > 0
+                              ? 'text-rose-400'
+                              : 'text-emerald-400'
+                        }`}
+                      >
+                        {filterMode === 'top'
+                          ? `Comprado: ${formatCurrency(c.spent)}`
+                          : c.deuda > 0
+                            ? `Debe: ${formatCurrency(c.deuda)}`
+                            : 'Al corriente'}
+                      </p>
+                    </div>
                   </button>
-                  {c.deuda > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => onPayDebt(c.id)}
-                      aria-label="Registrar abono"
-                      className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-600 text-white"
-                    >
-                      <HandCoins className="h-4 w-4" />
-                    </button>
-                  )}
-                  {c.raw && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenCustomerModal(c.raw)}
-                      aria-label="Editar cliente"
-                      className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-800 text-slate-300"
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </button>
-                  )}
+
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {c.deuda > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => onPayDebt(c.id)}
+                        aria-label="Registrar abono"
+                        className="flex h-10 items-center gap-1 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white"
+                      >
+                        <HandCoins className="h-4 w-4" />
+                        <span>Abonar</span>
+                      </button>
+                    )}
+                    <ActionMenu
+                      size="md"
+                      ariaLabel={`Opciones de ${c.nombre}`}
+                      items={menuItems}
+                    />
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           {/* Desktop Table */}
-          <div className="surface-card hidden overflow-x-auto rounded-2xl border border-white/[0.07] bg-slate-900/90 md:block">
+          <div className="surface-card hidden overflow-x-clip rounded-2xl border border-white/[0.07] bg-slate-900/90 md:block">
             <table className="w-full text-left text-xs sm:text-sm">
-              <thead className="border-b border-slate-800 bg-slate-950/60 text-xs text-slate-400">
+              <thead
+                style={{ top: stickyHeight }}
+                className="nexus-sticky-thead sticky z-10 text-xs text-slate-400"
+              >
                 <tr>
                   <th className="p-3">Cliente</th>
                   <th className="p-3 text-right">
@@ -231,60 +290,91 @@ export const ClientesView: React.FC<ClientesViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800 text-slate-200">
-                {rows.map((c) => (
-                  <tr key={c.id} className="hover:bg-slate-800/40">
-                    <td className="p-3">
-                      <span className="block font-bold text-white">{c.nombre}</span>
-                      <span className="font-mono text-xs text-slate-400">
-                        {c.telefono || 'Sin teléfono'}
-                      </span>
-                    </td>
-                    <td
-                      className={`p-3 text-right font-mono font-bold tabular-nums ${
-                        filterMode === 'top'
-                          ? 'text-indigo-400'
-                          : c.deuda > 0
-                            ? 'text-rose-400'
-                            : 'text-emerald-400'
-                      }`}
-                    >
-                      {filterMode === 'top'
-                        ? formatCurrency(c.spent)
-                        : formatCurrency(c.deuda)}
-                    </td>
-                    <td className="p-3">
-                      <div className="flex items-center justify-center gap-2">
+                {rows.map((c) => {
+                  const menuItems: ActionMenuItem[] = [
+                    {
+                      label: 'Ver detalle',
+                      icon: <Eye className="h-3.5 w-3.5" />,
+                      onClick: () => onOpenConsolidated(c.id),
+                      tone: 'indigo',
+                    },
+                  ];
+                  if (c.raw) {
+                    menuItems.push({
+                      label: 'Editar',
+                      icon: <Pencil className="h-3.5 w-3.5" />,
+                      onClick: () => onOpenCustomerModal(c.raw),
+                      tone: 'default',
+                    });
+                    if (onDeleteCustomer) {
+                      menuItems.push({
+                        label: 'Eliminar',
+                        icon: <Trash2 className="h-3.5 w-3.5" />,
+                        onClick: () => onDeleteCustomer(c.id),
+                        tone: 'danger',
+                      });
+                    }
+                  }
+                  return (
+                    <tr key={c.id} className="hover:bg-slate-800/40">
+                      <td className="p-3">
                         <button
                           type="button"
                           onClick={() => onOpenConsolidated(c.id)}
-                          className="flex h-9 items-center gap-1 rounded-xl bg-slate-800 px-3 text-xs font-semibold text-indigo-300 hover:bg-slate-700"
+                          className="flex items-center gap-3 text-left transition-colors hover:text-indigo-300"
                         >
-                          <Eye className="h-3.5 w-3.5" />
-                          <span>Detalle</span>
+                          <span
+                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border font-display text-xs font-extrabold uppercase ${
+                              c.deuda > 0
+                                ? 'border-rose-500/35 bg-rose-500/10 text-rose-400'
+                                : 'border-indigo-500/25 bg-indigo-500/10 text-indigo-400'
+                            }`}
+                          >
+                            {(c.nombre || 'C').trim().charAt(0)}
+                          </span>
+                          <div>
+                            <span className="block font-bold text-white">{c.nombre}</span>
+                            <span className="font-mono text-xs text-slate-400">
+                              {c.telefono || 'Sin teléfono'}
+                            </span>
+                          </div>
                         </button>
-                        {c.deuda > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => onPayDebt(c.id)}
-                            className="flex h-9 items-center gap-1 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-500"
-                          >
-                            <HandCoins className="h-3.5 w-3.5" />
-                            <span>Abonar</span>
-                          </button>
-                        )}
-                        {c.raw && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenCustomerModal(c.raw)}
-                            className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-800 text-slate-300 hover:bg-slate-700"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td
+                        className={`p-3 text-right font-mono font-bold tabular-nums ${
+                          filterMode === 'top'
+                            ? 'text-indigo-400'
+                            : c.deuda > 0
+                              ? 'text-rose-400'
+                              : 'text-emerald-400'
+                        }`}
+                      >
+                        {filterMode === 'top'
+                          ? formatCurrency(c.spent)
+                          : formatCurrency(c.deuda)}
+                      </td>
+                      <td className="p-3">
+                        <div className="flex items-center justify-center gap-2">
+                          {c.deuda > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => onPayDebt(c.id)}
+                              className="flex h-9 items-center gap-1 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-500"
+                            >
+                              <HandCoins className="h-3.5 w-3.5" />
+                              <span>Abonar</span>
+                            </button>
+                          )}
+                          <ActionMenu
+                            size="sm"
+                            ariaLabel={`Opciones de ${c.nombre}`}
+                            items={menuItems}
+                          />
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

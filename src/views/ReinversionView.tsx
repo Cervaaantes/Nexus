@@ -1093,7 +1093,7 @@ export const ReinversionView: React.FC<ReinversionViewProps> = ({
                     type="text"
                     value={adjustMotivo}
                     onChange={(e) => setAdjustMotivo(e.target.value)}
-                    placeholder="Motivo opcional (ej. ajuste inicial, merma)"
+                    placeholder="Motivo opcional"
                     className="h-10 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
                   />
                 )}

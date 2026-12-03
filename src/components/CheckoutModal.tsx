@@ -156,7 +156,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             (e.target as HTMLInputElement).blur();
           }
         }}
-        className="surface-card w-full max-w-md space-y-4 rounded-2xl border border-white/[0.08] bg-slate-900/95 p-5 backdrop-blur-xl sm:p-6"
+        className="nexus-modal-card w-full max-w-md space-y-4 rounded-3xl border p-5 sm:p-6"
       >
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">
           <h3 className="font-display text-base font-bold text-white">Cobrar Ticket</h3>

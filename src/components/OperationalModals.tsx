@@ -1,8 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   Check,
-  MessageCircle,
-  Pencil,
   Plus,
   Printer,
   RotateCcw,
@@ -22,6 +20,7 @@ import {
   normalizeTxt,
   openWhatsAppUrl,
 } from '../utils/posHelpers';
+import { WhatsAppSendBlock } from './WhatsAppSendBlock';
 
 /* 1. Custom Item Modal (Venta Libre) */
 export const CustomItemModal: React.FC<{
@@ -75,7 +74,6 @@ export const CustomItemModal: React.FC<{
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Ej. Servicio / Producto especial"
               className="h-11 w-full rounded-2xl border border-slate-800 bg-slate-950 px-3 text-sm text-white focus:border-amber-500 focus:outline-none"
             />
           </div>
@@ -275,7 +273,7 @@ export const TableModal: React.FC<{
             type="text"
             value={newTableName}
             onChange={(e) => setNewTableName(e.target.value)}
-            placeholder="Nueva mesa o nombre (ej. Mesa 5)"
+            placeholder="Nueva mesa o nombre"
             className="h-11 flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 text-xs text-white focus:border-indigo-500 focus:outline-none"
           />
           <button
@@ -301,6 +299,7 @@ export const SaleDetailModal: React.FC<{
   onClose: () => void;
   onRefund: (sale: Sale, quantities: Record<number, number>) => Promise<void>;
   onPrintSale?: (sale: Sale) => void;
+  onSaveCustomerPhone?: (customerId: string, phone: string) => Promise<void>;
 }> = ({
   sale,
   business,
@@ -310,24 +309,27 @@ export const SaleDetailModal: React.FC<{
   onClose,
   onRefund,
   onPrintSale,
+  onSaveCustomerPhone,
 }) => {
   const [refundMode, setRefundMode] = useState(false);
   const [refundQtyMap, setRefundQtyMap] = useState<Record<number, number>>({});
-  const [phoneAsk, setPhoneAsk] = useState(false);
-  const [phoneVal, setPhoneVal] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     setRefundMode(false);
     setRefundQtyMap({});
-    setPhoneAsk(false);
-    setPhoneVal('');
     setSubmitting(false);
   }, [sale]);
 
   if (!sale) return null;
 
-  const matchedCustomer = customers.find((c) => c.id === sale.clienteId);
+  const matchedCustomer = customers.find(
+    (c) =>
+      c.id === sale.clienteId ||
+      (sale.cliente &&
+        sale.cliente !== 'Cliente General' &&
+        normalizeTxt(c.nombre) === normalizeTxt(sale.cliente))
+  );
   const savedPhone = matchedCustomer?.telefono?.replace(/\D/g, '') || '';
 
   const sendWhatsApp = (phone?: string | null) => {
@@ -465,42 +467,15 @@ export const SaleDetailModal: React.FC<{
 
         {!refundMode ? (
           <div className="space-y-2.5">
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => sendWhatsApp(savedPhone.length >= 10 ? savedPhone : null)}
-                className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 text-xs font-bold text-white hover:bg-emerald-500"
-              >
-                <MessageCircle className="h-4 w-4" />
-                <span>WhatsApp</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setPhoneAsk((v) => !v)}
-                className="min-h-[44px] flex-1 rounded-xl border border-emerald-500/30 bg-slate-800 text-xs font-bold text-emerald-400 hover:bg-slate-700"
-              >
-                A Número
-              </button>
-            </div>
-
-            {phoneAsk && (
-              <div className="flex gap-2">
-                <input
-                  type="tel"
-                  value={phoneVal}
-                  onChange={(e) => setPhoneVal(e.target.value)}
-                  placeholder="10 dígitos..."
-                  className="h-10 flex-1 rounded-xl border border-slate-800 bg-slate-950 px-3 font-mono text-xs text-white"
-                />
-                <button
-                  type="button"
-                  onClick={() => sendWhatsApp(phoneVal)}
-                  className="h-10 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white"
-                >
-                  Enviar
-                </button>
-              </div>
-            )}
+            <WhatsAppSendBlock
+              customerId={matchedCustomer?.id}
+              customerName={matchedCustomer?.nombre || sale.cliente}
+              savedPhone={savedPhone}
+              primaryLabel="WhatsApp"
+              onSend={sendWhatsApp}
+              onSaveCustomerPhone={onSaveCustomerPhone}
+              resetKey={sale.id}
+            />
 
             <div className="flex gap-2 border-t border-slate-800 pt-2">
               {onPrintSale && (
@@ -676,10 +651,21 @@ export const DebtConsolidatedModal: React.FC<{
   filterMode: 'todos' | 'fiados' | 'top';
   onClose: () => void;
   onPayDebt: (customerId: string) => void;
-}> = ({ customerId, business, customers, sales, filterMode, onClose, onPayDebt }) => {
+  onSaveCustomerPhone?: (customerId: string, phone: string) => Promise<void>;
+}> = ({
+  customerId,
+  business,
+  customers,
+  sales,
+  filterMode,
+  onClose,
+  onPayDebt,
+  onSaveCustomerPhone,
+}) => {
   if (!customerId) return null;
 
-  const customer = customers.find((c) => c.id === customerId) || {
+  const customerRecord = customers.find((c) => c.id === customerId);
+  const customer = customerRecord || {
     id: customerId,
     nombre: customerId,
     telefono: '',
@@ -706,7 +692,7 @@ export const DebtConsolidatedModal: React.FC<{
     : pendingSales.reduce((acc, s) => acc + (s.pendiente || 0), 0) ||
       Number(customer.deuda || 0);
 
-  const handleSendWa = () => {
+  const handleSendWa = (phone?: string | null) => {
     const msg = buildDebtWhatsAppMessage(
       customer,
       pendingSales,
@@ -714,7 +700,7 @@ export const DebtConsolidatedModal: React.FC<{
       business,
       showHistoryMode
     );
-    openWhatsAppUrl(msg, customer.telefono);
+    openWhatsAppUrl(msg, phone);
   };
 
   return (
@@ -738,27 +724,44 @@ export const DebtConsolidatedModal: React.FC<{
           </button>
         </div>
 
-        <div className="flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-950 p-3.5">
-          <div>
-            <span className="block text-[11px] text-slate-400">
-              {showHistoryMode ? 'Total comprado' : 'Saldo pendiente'}
-            </span>
-            <span
-              className={`font-mono text-xl font-extrabold tabular-nums ${
-                showHistoryMode ? 'text-emerald-400' : 'text-rose-400'
-              }`}
-            >
-              {formatCurrency(grandTotal)}
-            </span>
+        <div className="space-y-2.5 rounded-2xl border border-slate-800 bg-slate-950 p-3.5">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <span className="block text-[11px] text-slate-400">
+                {showHistoryMode ? 'Total comprado' : 'Saldo pendiente'}
+              </span>
+              <span
+                className={`font-mono text-xl font-extrabold tabular-nums ${
+                  showHistoryMode ? 'text-emerald-400' : 'text-rose-400'
+                }`}
+              >
+                {formatCurrency(grandTotal)}
+              </span>
+            </div>
+            {customerRecord?.telefono && customerRecord.telefono.replace(/\D/g, '').length >= 10 && (
+              <WhatsAppSendBlock
+                customerId={customerRecord.id}
+                customerName={customer.nombre}
+                savedPhone={customer.telefono}
+                primaryLabel="WhatsApp"
+                compact
+                onSend={handleSendWa}
+                onSaveCustomerPhone={onSaveCustomerPhone}
+                resetKey={customerId}
+              />
+            )}
           </div>
-          <button
-            type="button"
-            onClick={handleSendWa}
-            className="flex min-h-[42px] items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white hover:bg-emerald-500"
-          >
-            <MessageCircle className="h-4 w-4" />
-            <span>WhatsApp</span>
-          </button>
+          {(!customerRecord?.telefono || customerRecord.telefono.replace(/\D/g, '').length < 10) && (
+            <WhatsAppSendBlock
+              customerId={customerRecord?.id}
+              customerName={customer.nombre}
+              savedPhone={customer.telefono}
+              primaryLabel="WhatsApp"
+              onSend={handleSendWa}
+              onSaveCustomerPhone={onSaveCustomerPhone}
+              resetKey={customerId}
+            />
+          )}
         </div>
 
         <div className="max-h-60 space-y-2 overflow-y-auto pr-0.5">

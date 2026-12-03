@@ -14,7 +14,19 @@ export type InvSubTab = 'prodList' | 'lotes' | 'ajustes' | 'gastos';
 export type FinanzasSubTab = 'resumen' | 'inversion';
 
 export type ThemeMode = 'dark' | 'light';
-export type StylePreset = 'nexus' | 'esmeralda' | 'ambar' | 'rubi';
+export type SurfacePattern = 'grid' | 'aura' | 'pure';
+export type StylePreset =
+  | 'nexus'
+  | 'ferxxo'
+  | 'vice6'
+  | 'esmeralda'
+  | 'ambar'
+  | 'rubi'
+  | 'zafiro'
+  | 'amatista'
+  | 'turquesa'
+  | 'grafito'
+  | 'custom';
 export type ConfigSubTab = 'apariencia' | 'negocio' | 'datos';
 
 export type PaymentMethod = 'Efectivo' | 'Tarjeta' | 'Transferencia' | 'Crédito' | 'Mixto';
@@ -41,6 +53,10 @@ export const EXPENSE_CATEGORIES: ExpenseCategory[] = [
   'Otros',
 ];
 
+export type ExpenseUnit = 'pz' | 'lt' | 'kg' | 'g' | 'ml' | 'caja' | 'paq';
+
+export const EXPENSE_UNITS: ExpenseUnit[] = ['pz', 'lt', 'kg', 'g', 'ml', 'caja', 'paq'];
+
 export type ProtectedAction =
   | 'refunds'
   | 'mermas'
@@ -57,6 +73,8 @@ export interface SecurityConfig {
   protectedActions: Record<ProtectedAction, boolean>;
   qrMenuUrl?: string;
   customLogo?: string;
+  brandDisplayName?: string;
+  brandTagline?: string;
   ticketSubtitle?: string;
   ticketFooter?: string;
   receiptWidth?: '58mm' | '80mm';
@@ -125,6 +143,7 @@ export interface SaleItem {
 export interface Sale {
   id: string;
   folio?: string;
+  folioSeq?: number;
   fecha: string;
   metodo: PaymentMethod | string;
   cliente: string;
@@ -174,6 +193,8 @@ export interface Expense {
   id: string;
   concepto: string;
   categoria?: ExpenseCategory | string;
+  cantidad?: number;
+  unidad?: ExpenseUnit | string;
   monto: number;
   fecha: string;
 }
@@ -190,6 +211,16 @@ export interface CajaMovimiento {
   clienteNombre?: string;
   saldoAnterior?: number;
   saldoRestante?: number;
+}
+
+export interface StockTransferLog {
+  id: string;
+  productId: string;
+  productName: string;
+  fromLocation: string;
+  toLocation: string;
+  qty: number;
+  fecha: string;
 }
 
 export interface AppToast {

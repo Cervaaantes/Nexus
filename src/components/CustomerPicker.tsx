@@ -166,7 +166,7 @@ export const CustomerPicker: React.FC<CustomerPickerProps> = ({
       </div>
 
       {isOpen && (
-        <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-50 rounded-2xl border border-slate-700 bg-slate-900 p-1.5 shadow-2xl">
+        <div className="nexus-popover nexus-pop-in absolute left-0 right-0 top-[calc(100%+6px)] z-50 rounded-2xl border p-1.5">
           <button
             type="button"
             onMouseDown={(e) => e.preventDefault()}

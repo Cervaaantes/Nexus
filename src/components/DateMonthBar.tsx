@@ -253,7 +253,7 @@ export const DateMonthBar: React.FC<DateMonthBarProps> = ({
     const vw = window.innerWidth;
     const menuWidth = 228;
     const left = Math.max(8, Math.min(rect.left, vw - menuWidth - 8));
-    const top = Math.min(rect.bottom + 8, window.innerHeight - 290);
+    const top = Math.max(8, Math.min(rect.bottom + 8, window.innerHeight - 290));
     setPresetPos({ top, left });
   };
 
@@ -331,7 +331,7 @@ export const DateMonthBar: React.FC<DateMonthBarProps> = ({
 
   return (
     <div
-      className={`inline-flex h-10 max-w-full items-center gap-0.5 rounded-2xl border border-slate-500/40 bg-slate-800/90 px-1 text-xs shadow-sm sm:h-11 sm:gap-1 sm:px-1.5 ${className}`}
+      className={`nexus-date-bar inline-flex h-10 max-w-full items-center gap-0.5 rounded-2xl border border-slate-500/40 bg-slate-800/90 px-1 text-xs shadow-sm sm:h-11 sm:gap-1 sm:px-1.5 ${className}`}
     >
       {showTodos && onSelectTodos && (
         <button
@@ -464,7 +464,7 @@ export const DateMonthBar: React.FC<DateMonthBarProps> = ({
               role="dialog"
               aria-label="Seleccionar fecha"
               style={{ top: popoverPos.top, left: popoverPos.left, width: POPOVER_WIDTH }}
-              className="fixed z-[121] rounded-2xl border border-slate-500/40 bg-slate-900 p-3 text-slate-100 shadow-2xl shadow-black/50"
+              className="nexus-popover nexus-pop-in fixed z-[121] rounded-2xl border p-3 text-slate-100"
             >
               <div className="mb-2.5 flex items-center justify-between gap-1">
                 <button
@@ -585,7 +585,7 @@ export const DateMonthBar: React.FC<DateMonthBarProps> = ({
               role="menu"
               aria-label="Seleccionar período"
               style={{ top: presetPos.top, left: presetPos.left, width: 228 }}
-              className="fixed z-[121] space-y-1 rounded-2xl border border-slate-600/50 bg-slate-900 p-1.5 text-slate-100 shadow-2xl shadow-black/60"
+              className="nexus-popover nexus-pop-in fixed z-[121] space-y-1 rounded-2xl border p-1.5 text-slate-100"
             >
               {presetOptions.map((opt) => {
                 const isSelected = activePreset === opt.id;

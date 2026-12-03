@@ -3,6 +3,7 @@ import {
   addDoc,
   collection,
   deleteDoc,
+  deleteField,
   doc,
   increment,
   onSnapshot,
@@ -16,6 +17,7 @@ import {
 import {
   AlertTriangle,
   BarChart3,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -59,7 +61,9 @@ import type {
   Sale,
   SaleItem,
   SecurityConfig,
+  StockTransferLog,
   StylePreset,
+  SurfacePattern,
   TabId,
   ThemeMode,
 } from './types/pos';
@@ -73,6 +77,7 @@ import {
   getDefaultSecurityConfig,
   getEffectiveStock,
   getLocalDateKey,
+  getNextConsecutiveTicketFolio,
   getSalePrice,
   getStorageLocations,
   isItemCombo,
@@ -81,6 +86,11 @@ import {
   normalizeTxt,
 } from './utils/posHelpers';
 import {
+  CUSTOM_VAR_KEYS,
+  VALID_STYLE_PRESETS,
+  buildCustomThemeVars,
+} from './utils/themePalette';
+import {
   getColName,
   getStoredFirebaseConfig,
   initFirebaseClient,
@@ -88,6 +98,7 @@ import {
   testFirestoreServerConnection,
 } from './services/firebase';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { BrandLogo } from './components/BrandLogo';
 import { CheckoutModal } from './components/CheckoutModal';
 import { PostCheckoutModal } from './components/PostCheckoutModal';
 import { PinModal } from './components/PinModal';
@@ -147,7 +158,7 @@ function getInitialCategories(business: BusinessId): string[] {
     const raw = localStorage.getItem(`pos_custom_categories_${business}`);
     if (raw) {
       const parsed = JSON.parse(raw) as string[];
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (Array.isArray(parsed)) return parsed;
     }
   } catch {
     // ignore storage errors
@@ -188,6 +199,19 @@ function getInitialTables(): Record<string, SaleItem[]> {
 const DEVICE_DEFAULT_BIZ_KEY = 'nexus_device_default_business';
 const BAR_SESSION_TIMEOUT_MS = 20 * 60 * 1000;
 
+function getInitialTransfers(biz: BusinessId): StockTransferLog[] {
+  try {
+    const raw = localStorage.getItem(`nexus_transfers_${biz}`);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed as StockTransferLog[];
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
 function getInitialDeviceDefaultBusiness(): BusinessId {
   try {
     return localStorage.getItem(DEVICE_DEFAULT_BIZ_KEY) === 'drinks' ? 'drinks' : 'comercial';
@@ -216,6 +240,8 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [invMenuOpen, setInvMenuOpen] = useState(false);
   const [configMenuOpen, setConfigMenuOpen] = useState(false);
+  const [branchMenuOpen, setBranchMenuOpen] = useState(false);
+  const branchMenuRef = useRef<HTMLDivElement | null>(null);
   const [printSale, setPrintSale] = useState<Sale | null>(null);
   const mainContainerRef = useRef<HTMLElement | null>(null);
 
@@ -229,12 +255,21 @@ export default function App() {
   });
   const [stylePreset, setStylePreset] = useState<StylePreset>(() => {
     try {
-      const saved = localStorage.getItem('nexus_style_preset');
-      if (saved === 'esmeralda' || saved === 'ambar' || saved === 'rubi') return saved;
+      const saved = localStorage.getItem('nexus_style_preset') as StylePreset | null;
+      if (saved && VALID_STYLE_PRESETS.has(saved)) return saved;
     } catch {
       // ignore
     }
     return 'nexus';
+  });
+  const [customAccentColor, setCustomAccentColor] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem('nexus_custom_accent');
+      if (saved && /^#[0-9a-fA-F]{6}$/.test(saved)) return saved;
+    } catch {
+      // ignore
+    }
+    return '#2563eb';
   });
   const [haloEnabled, setHaloEnabled] = useState<boolean>(() => {
     try {
@@ -242,6 +277,15 @@ export default function App() {
     } catch {
       return true;
     }
+  });
+  const [surfacePattern, setSurfacePattern] = useState<SurfacePattern>(() => {
+    try {
+      const saved = localStorage.getItem('nexus_surface_pattern') as SurfacePattern | null;
+      if (saved === 'grid' || saved === 'aura' || saved === 'pure') return saved;
+    } catch {
+      // ignore
+    }
+    return 'grid';
   });
 
   // Network & Sync
@@ -260,6 +304,9 @@ export default function App() {
   const [mermas, setMermas] = useState<Merma[]>([]);
   const [entradas, setEntradas] = useState<Entrada[]>([]);
   const [cajaMovs, setCajaMovs] = useState<CajaMovimiento[]>([]);
+  const [stockTransfers, setStockTransfers] = useState<StockTransferLog[]>(() =>
+    getInitialTransfers(getInitialDeviceDefaultBusiness())
+  );
   const [securityConfig, setSecurityConfig] = useState<SecurityConfig>(() =>
     getInitialSecurity(getInitialDeviceDefaultBusiness())
   );
@@ -374,6 +421,74 @@ export default function App() {
     []
   );
 
+  // Auto-select existing value when focusing any input/textarea so users can overwrite fast
+  useEffect(() => {
+    const nonSelectableTypes = new Set([
+      'checkbox',
+      'radio',
+      'file',
+      'date',
+      'time',
+      'datetime-local',
+      'month',
+      'week',
+      'range',
+      'color',
+      'button',
+      'submit',
+      'reset',
+      'image',
+      'hidden',
+    ]);
+
+    const selectElText = (el: HTMLInputElement | HTMLTextAreaElement) => {
+      if (!el.value || el.readOnly || el.disabled) return;
+      if (document.activeElement !== el) return;
+      try {
+        el.select();
+      } catch {
+        // Ignore input types that reject programmatic selection
+      }
+    };
+
+    const handleFocusIn = (e: FocusEvent) => {
+      const target = e.target;
+      if (
+        !(target instanceof HTMLInputElement) &&
+        !(target instanceof HTMLTextAreaElement)
+      ) {
+        return;
+      }
+      if (target instanceof HTMLInputElement && nonSelectableTypes.has(target.type)) {
+        return;
+      }
+      if (!target.value || target.readOnly || target.disabled) return;
+
+      const focusedAt = Date.now();
+      requestAnimationFrame(() => selectElText(target));
+
+      const handleMouseUp = () => {
+        if (Date.now() - focusedAt > 500) return;
+        try {
+          if (
+            (target instanceof HTMLInputElement && target.type === 'number') ||
+            target.selectionStart === target.selectionEnd
+          ) {
+            selectElText(target);
+          }
+        } catch {
+          selectElText(target);
+        }
+      };
+
+      target.addEventListener('mouseup', handleMouseUp, { once: true });
+      setTimeout(() => target.removeEventListener('mouseup', handleMouseUp), 500);
+    };
+
+    document.addEventListener('focusin', handleFocusIn);
+    return () => document.removeEventListener('focusin', handleFocusIn);
+  }, []);
+
   const askConfirm = useCallback(
     (
       opts: {
@@ -417,24 +532,39 @@ export default function App() {
     [securityConfig]
   );
 
-  // Sync theme, style preset & halo preference to <html> and localStorage
+  // Sync theme, style preset, custom accent, halo & pattern preference to <html> and localStorage
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = themeMode;
     root.dataset.style = stylePreset;
     root.dataset.halo = haloEnabled ? 'on' : 'off';
+    root.dataset.pattern = surfacePattern;
+
+    if (stylePreset === 'custom') {
+      const vars = buildCustomThemeVars(customAccentColor, themeMode);
+      CUSTOM_VAR_KEYS.forEach((key) => {
+        root.style.setProperty(key, vars[key]);
+      });
+    } else {
+      CUSTOM_VAR_KEYS.forEach((key) => {
+        root.style.removeProperty(key);
+      });
+    }
+
     try {
       localStorage.setItem('nexus_theme_mode', themeMode);
       localStorage.setItem('nexus_style_preset', stylePreset);
+      localStorage.setItem('nexus_custom_accent', customAccentColor);
       localStorage.setItem('nexus_halo_enabled', String(haloEnabled));
+      localStorage.setItem('nexus_surface_pattern', surfacePattern);
     } catch {
       // ignore
     }
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', themeMode === 'light' ? '#f1f5f9' : '#040710');
+      metaTheme.setAttribute('content', themeMode === 'light' ? '#f2f4f8' : '#040710');
     }
-  }, [themeMode, stylePreset, haloEnabled]);
+  }, [themeMode, stylePreset, customAccentColor, haloEnabled, surfacePattern]);
 
   // Keep viewport height synced with visualViewport so bottom checkout bar rises above mobile keyboard
   useEffect(() => {
@@ -493,14 +623,35 @@ export default function App() {
   useEffect(() => {
     setSecurityConfig(getInitialSecurity(business));
     setCustomCategories(getInitialCategories(business));
+    setStockTransfers(getInitialTransfers(business));
 
-    const unsubProds = onSnapshot(collection(db, getColName('productos', business)), (snap) => {
-      setProducts(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Product, 'id'>) })));
-    });
+    const warnedCols = new Set<string>();
+    const onColError = (colLabel: string) => (err: { code?: string; message?: string }) => {
+      if (err?.code === 'permission-denied') {
+        if (!warnedCols.has(colLabel)) {
+          warnedCols.add(colLabel);
+          console.warn(`Firestore sin permiso de lectura en "${colLabel}".`);
+        }
+        return;
+      }
+      console.warn(`Error en suscripción "${colLabel}":`, err?.message || err);
+    };
 
-    const unsubCust = onSnapshot(collection(db, getColName('clientes', business)), (snap) => {
-      setCustomers(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Customer, 'id'>) })));
-    });
+    const unsubProds = onSnapshot(
+      collection(db, getColName('productos', business)),
+      (snap) => {
+        setProducts(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Product, 'id'>) })));
+      },
+      onColError(getColName('productos', business))
+    );
+
+    const unsubCust = onSnapshot(
+      collection(db, getColName('clientes', business)),
+      (snap) => {
+        setCustomers(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Customer, 'id'>) })));
+      },
+      onColError(getColName('clientes', business))
+    );
 
     const unsubSales = onSnapshot(
       collection(db, getColName('ventas', business)),
@@ -513,20 +664,33 @@ export default function App() {
             syncPending: d.metadata.hasPendingWrites,
           }))
         );
-      }
+      },
+      onColError(getColName('ventas', business))
     );
 
-    const unsubExpenses = onSnapshot(collection(db, getColName('gastos', business)), (snap) => {
-      setExpenses(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Expense, 'id'>) })));
-    });
+    const unsubExpenses = onSnapshot(
+      collection(db, getColName('gastos', business)),
+      (snap) => {
+        setExpenses(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Expense, 'id'>) })));
+      },
+      onColError(getColName('gastos', business))
+    );
 
-    const unsubMermas = onSnapshot(collection(db, getColName('mermas', business)), (snap) => {
-      setMermas(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Merma, 'id'>) })));
-    });
+    const unsubMermas = onSnapshot(
+      collection(db, getColName('mermas', business)),
+      (snap) => {
+        setMermas(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Merma, 'id'>) })));
+      },
+      onColError(getColName('mermas', business))
+    );
 
-    const unsubEntradas = onSnapshot(collection(db, getColName('entradas', business)), (snap) => {
-      setEntradas(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Entrada, 'id'>) })));
-    });
+    const unsubEntradas = onSnapshot(
+      collection(db, getColName('entradas', business)),
+      (snap) => {
+        setEntradas(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Entrada, 'id'>) })));
+      },
+      onColError(getColName('entradas', business))
+    );
 
     const unsubCaja = onSnapshot(
       collection(db, getColName('movimientos_caja', business)),
@@ -534,30 +698,38 @@ export default function App() {
         setCajaMovs(
           snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<CajaMovimiento, 'id'>) }))
         );
-      }
+      },
+      onColError(getColName('movimientos_caja', business))
     );
 
     const secDocRef = doc(db, getColName('configuracion', business), 'security');
-    const unsubSec = onSnapshot(secDocRef, (snap) => {
-      if (snap.exists()) {
-        const data = snap.data() as Partial<SecurityConfig>;
-        const defaults = getDefaultSecurityConfig(business);
-        const merged: SecurityConfig = {
-          ...defaults,
-          ...data,
-          protectedActions: {
-            ...defaults.protectedActions,
-            ...(data.protectedActions || {}),
-          },
-        };
-        setSecurityConfig(merged);
-        try {
-          localStorage.setItem(`pos_security_${business}`, JSON.stringify(merged));
-        } catch {
-          // ignore
+    const unsubSec = onSnapshot(
+      secDocRef,
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as Partial<SecurityConfig>;
+          const defaults = getDefaultSecurityConfig(business);
+          const merged: SecurityConfig = {
+            ...defaults,
+            ...data,
+            protectedActions: {
+              ...defaults.protectedActions,
+              ...(data.protectedActions || {}),
+            },
+          };
+          setSecurityConfig(merged);
+          if (business === 'drinks') {
+            setDrinksSecurity(merged);
+          }
+          try {
+            localStorage.setItem(`pos_security_${business}`, JSON.stringify(merged));
+          } catch {
+            // ignore
+          }
         }
-      }
-    });
+      },
+      onColError(getColName('configuracion', business))
+    );
 
     return () => {
       unsubProds();
@@ -573,37 +745,53 @@ export default function App() {
 
   // Keep Nexus Bar security lock state synced across devices even when starting on Nexus POS
   useEffect(() => {
+    if (business === 'drinks') return;
     const drinksSecRef = doc(db, getColName('configuracion', 'drinks'), 'security');
-    const unsub = onSnapshot(drinksSecRef, (snap) => {
-      if (snap.exists()) {
-        const data = snap.data() as Partial<SecurityConfig>;
-        const defaults = getDefaultSecurityConfig('drinks');
-        const merged: SecurityConfig = {
-          ...defaults,
-          ...data,
-          protectedActions: {
-            ...defaults.protectedActions,
-            ...(data.protectedActions || {}),
-          },
-        };
-        setDrinksSecurity(merged);
-        try {
-          localStorage.setItem('pos_security_drinks', JSON.stringify(merged));
-        } catch {
-          // ignore
+    const unsub = onSnapshot(
+      drinksSecRef,
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as Partial<SecurityConfig>;
+          const defaults = getDefaultSecurityConfig('drinks');
+          const merged: SecurityConfig = {
+            ...defaults,
+            ...data,
+            protectedActions: {
+              ...defaults.protectedActions,
+              ...(data.protectedActions || {}),
+            },
+          };
+          setDrinksSecurity(merged);
+          try {
+            localStorage.setItem('pos_security_drinks', JSON.stringify(merged));
+          } catch {
+            // ignore
+          }
         }
+      },
+      () => {
+        // Fallback to local pos_security_drinks if Firestore rules restrict configuracion_drinks
       }
-    });
+    );
     return () => unsub();
-  }, [db]);
+  }, [db, business]);
 
   // Merged Categories & Storage Locations
   const categories = useMemo(() => {
-    const set = new Set<string>(customCategories);
-    products.forEach((p) => {
-      if (p.categoria && p.categoria.trim()) set.add(p.categoria.trim());
+    const map = new Map<string, string>();
+    customCategories.forEach((c) => {
+      const trimmed = c.trim();
+      if (trimmed && !map.has(normalizeTxt(trimmed))) {
+        map.set(normalizeTxt(trimmed), trimmed);
+      }
     });
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
+    products.forEach((p) => {
+      const trimmed = (p.categoria || '').trim();
+      if (trimmed && !map.has(normalizeTxt(trimmed))) {
+        map.set(normalizeTxt(trimmed), trimmed);
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
   }, [customCategories, products]);
 
   const storageLocations = useMemo(
@@ -725,6 +913,24 @@ export default function App() {
     setInvMenuOpen(false);
     setConfigMenuOpen(false);
   }, []);
+
+  useEffect(() => {
+    if (!branchMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (branchMenuRef.current && !branchMenuRef.current.contains(e.target as Node)) {
+        setBranchMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setBranchMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [branchMenuOpen]);
 
   // Branch switch handler: ALWAYS resets to Home ('home') & closes transient panels
   const applyBusinessSwitch = useCallback((nextBiz: BusinessId) => {
@@ -1002,9 +1208,6 @@ export default function App() {
     onRefresh: handlePullRefresh,
   });
 
-  const logoSrc =
-    securityConfig.customLogo || (business === 'drinks' ? '/logo-bar.svg' : '/logo-pos.svg');
-
   // Cart Operations
   const pushProductToCart = useCallback(
     (p: Product) => {
@@ -1267,11 +1470,12 @@ export default function App() {
         });
 
         const saleRef = doc(collection(db, getColName('ventas', business)));
-        const folio = `T-${Math.floor(10000 + Math.random() * 89999)}`;
+        const { folio, folioSeq } = getNextConsecutiveTicketFolio(business, sales);
         const nowIso = new Date().toISOString();
 
         const salePayload: Omit<Sale, 'id'> = {
           folio,
+          folioSeq,
           fecha: nowIso,
           metodo: params.method,
           cliente: customerName,
@@ -1562,40 +1766,79 @@ export default function App() {
 
   const handleRenameCategory = useCallback(
     async (oldName: string, newName: string) => {
-      const next = customCategories.map((c) => (c === oldName ? newName : c));
-      if (!next.includes(newName)) next.push(newName);
+      const trimmedNew = newName.trim();
+      if (!trimmedNew) return;
+      const oldKey = normalizeTxt(oldName);
+      const next = customCategories.map((c) => (normalizeTxt(c) === oldKey ? trimmedNew : c));
+      if (!next.some((c) => normalizeTxt(c) === normalizeTxt(trimmedNew))) {
+        next.push(trimmedNew);
+      }
       saveCategoriesList(next);
 
-      const affected = products.filter((p) => p.categoria === oldName);
+      const affected = products.filter((p) => normalizeTxt(p.categoria) === oldKey);
       if (affected.length > 0) {
-        const batch = writeBatch(db);
-        affected.forEach((p) => {
-          batch.update(doc(db, getColName('productos', business), p.id), {
-            categoria: newName,
-          });
-        });
-        await batch.commit();
+        try {
+          for (let i = 0; i < affected.length; i += 400) {
+            const batch = writeBatch(db);
+            affected.slice(i, i + 400).forEach((p) => {
+              batch.update(doc(db, getColName('productos', business), p.id), {
+                categoria: trimmedNew,
+              });
+            });
+            await batch.commit();
+          }
+        } catch (err) {
+          notify('Error al actualizar productos', (err as Error).message, 'error');
+          return;
+        }
       }
-      notify('Categoría actualizada', `"${oldName}" → "${newName}"`, 'success');
+      notify('Categoría actualizada', `"${oldName}" → "${trimmedNew}"`, 'success');
     },
     [customCategories, saveCategoriesList, products, db, business, notify]
   );
 
   const handleDeleteCategory = useCallback(
     (name: string) => {
+      const targetKey = normalizeTxt(name);
+      const affected = products.filter((p) => normalizeTxt(p.categoria) === targetKey);
+      const msg =
+        affected.length > 0
+          ? `¿Eliminar "${name}" de las categorías? ${affected.length} producto${affected.length === 1 ? '' : 's'} quedará${affected.length === 1 ? '' : 'n'} sin categoría asignada.`
+          : `¿Quitar "${name}" de la lista de categorías?`;
+
       askConfirm(
         {
           title: 'Eliminar categoría',
-          message: `¿Quitar "${name}" de la lista de categorías?`,
+          message: msg,
           confirmLabel: 'Eliminar',
           tone: 'danger',
         },
-        () => {
-          saveCategoriesList(customCategories.filter((c) => c !== name));
+        async () => {
+          const nextCustom = customCategories.filter((c) => normalizeTxt(c) !== targetKey);
+          saveCategoriesList(nextCustom);
+
+          if (affected.length > 0) {
+            try {
+              for (let i = 0; i < affected.length; i += 400) {
+                const batch = writeBatch(db);
+                affected.slice(i, i + 400).forEach((p) => {
+                  batch.update(doc(db, getColName('productos', business), p.id), {
+                    categoria: '',
+                  });
+                });
+                await batch.commit();
+              }
+            } catch (err) {
+              notify('Error al quitar categoría de productos', (err as Error).message, 'error');
+              return;
+            }
+          }
+
+          notify('Categoría eliminada', `"${name}" fue removida correctamente`, 'success');
         }
       );
     },
-    [askConfirm, customCategories, saveCategoriesList]
+    [askConfirm, customCategories, saveCategoriesList, products, db, business, notify]
   );
 
   // Product CRUD
@@ -1679,8 +1922,18 @@ export default function App() {
         return false;
       }
       const targetLoc = params.ubicacion?.trim() || storageLocations[0] || 'Principal';
-      const nextLocMap: Record<string, number> = { ...(prod.stockByLocation || {}) };
-      nextLocMap[targetLoc] = Math.max(0, Number(nextLocMap[targetLoc] || 0)) + params.qty;
+      const prevStock = Number(prod.stockTotal || 0);
+      const deficitCovered = prevStock < 0 ? Math.min(params.qty, Math.abs(prevStock)) : 0;
+      const netAddedToStock = Math.max(0, params.qty - deficitCovered);
+
+      const nextLocMap: Record<string, number> = {};
+      Object.entries(prod.stockByLocation || {}).forEach(([k, v]) => {
+        const qty = Math.max(0, Number(v || 0));
+        if (qty > 0) nextLocMap[k] = qty;
+      });
+      if (netAddedToStock > 0) {
+        nextLocMap[targetLoc] = (nextLocMap[targetLoc] || 0) + netAddedToStock;
+      }
 
       const batch = writeBatch(db);
       const prodRef = doc(db, getColName('productos', business), prod.id);
@@ -1696,7 +1949,7 @@ export default function App() {
         productoId: prod.id,
         productoNombre: prod.nombre,
         cantidad: params.qty,
-        cantidadRestante: params.qty,
+        cantidadRestante: netAddedToStock,
         costoUnitario: params.cost,
         inversionTotal: params.qty * params.cost,
         ubicacion: targetLoc,
@@ -1706,7 +1959,9 @@ export default function App() {
       await batch.commit();
       notify(
         'Lote PEPS registrado',
-        `+${params.qty} pzs de ${prod.nombre} (${targetLoc})`,
+        deficitCovered > 0
+          ? `+${params.qty} pzs de ${prod.nombre} (cubrió ${deficitCovered} en negativo · ${netAddedToStock} en ${targetLoc})`
+          : `+${params.qty} pzs de ${prod.nombre} (${targetLoc})`,
         'success'
       );
       return true;
@@ -1995,12 +2250,14 @@ export default function App() {
     [requirePin, db, business, storageLocations, entradas, notify]
   );
 
-  // Expenses CRUD (with Insumos + optional PIN guard)
+  // Expenses CRUD (with Insumos + optional units & PIN guard)
   const handleSaveExpense = useCallback(
     async (data: {
       id?: string;
       concepto: string;
       categoria: ExpenseCategory;
+      cantidad?: number;
+      unidad?: string;
       monto: number;
     }): Promise<boolean> => {
       return new Promise<boolean>((resolve) => {
@@ -2009,21 +2266,36 @@ export default function App() {
           async () => {
             try {
               const colName = getColName('gastos', business);
+              const hasQty = typeof data.cantidad === 'number' && data.cantidad > 0;
+              const unitValue = hasQty ? data.unidad || 'pz' : null;
               if (data.id) {
                 await updateDoc(doc(db, colName, data.id), {
                   concepto: data.concepto,
                   categoria: data.categoria,
                   monto: data.monto,
+                  cantidad: hasQty ? data.cantidad : deleteField(),
+                  unidad: hasQty && unitValue ? unitValue : deleteField(),
                 });
                 notify('Gasto actualizado', data.concepto, 'success');
               } else {
-                await addDoc(collection(db, colName), {
+                const payload: Record<string, unknown> = {
                   concepto: data.concepto,
                   categoria: data.categoria,
                   monto: data.monto,
                   fecha: new Date().toISOString(),
-                });
-                notify('Gasto registrado', `${data.categoria} · ${formatCurrency(data.monto)}`, 'success');
+                };
+                if (hasQty && unitValue) {
+                  payload.cantidad = data.cantidad;
+                  payload.unidad = unitValue;
+                }
+                await addDoc(collection(db, colName), payload);
+                const qtyLabel =
+                  hasQty && unitValue ? ` (${data.cantidad} ${unitValue.toUpperCase()})` : '';
+                notify(
+                  'Gasto registrado',
+                  `${data.categoria}${qtyLabel} · ${formatCurrency(data.monto)}`,
+                  'success'
+                );
               }
               resolve(true);
             } catch {
@@ -2056,6 +2328,18 @@ export default function App() {
       );
     },
     [askConfirm, requirePin, db, business, notify]
+  );
+
+  const handleSaveCustomerPhone = useCallback(
+    async (customerId: string, rawPhone: string) => {
+      const clean = rawPhone.replace(/\D/g, '');
+      if (!customerId || customerId === 'General' || clean.length < 10) return;
+      await updateDoc(doc(db, getColName('clientes', business), customerId), {
+        telefono: clean,
+      });
+      notify('Teléfono guardado', 'Número agregado al cliente.', 'success');
+    },
+    [db, business, notify]
   );
 
   // Customers CRUD & Debt Payments
@@ -2179,6 +2463,7 @@ export default function App() {
           'success'
         );
         return {
+          customerId: abonoCustomerObj.id,
           customerName: abonoCustomerObj.nombre,
           customerPhone: abonoCustomerObj.telefono,
           paymentMethod: params.paymentMethod,
@@ -2197,13 +2482,21 @@ export default function App() {
   // Caja Chica Movement
   const handleAddCajaMovement = useCallback(
     async (tipo: 'Ingreso' | 'Retiro', concepto: string, monto: number) => {
-      await addDoc(collection(db, getColName('movimientos_caja', business)), {
-        tipo,
-        concepto,
-        monto,
-        fecha: new Date().toISOString(),
-      });
-      notify(tipo, `${concepto} · ${formatCurrency(monto)}`, 'success');
+      try {
+        await addDoc(collection(db, getColName('movimientos_caja', business)), {
+          tipo,
+          concepto,
+          monto,
+          fecha: new Date().toISOString(),
+        });
+        notify(tipo, `${concepto} · ${formatCurrency(monto)}`, 'success');
+      } catch (err) {
+        notify(
+          'No se pudo guardar en nube',
+          err instanceof Error ? err.message : 'Revisa permisos de Firestore.',
+          'error'
+        );
+      }
     },
     [db, business, notify]
   );
@@ -2220,10 +2513,14 @@ export default function App() {
       } catch {
         // ignore
       }
-      await setDoc(doc(db, getColName('configuracion', business), 'security'), next, {
-        merge: true,
-      });
-      notify('Seguridad actualizada', 'Configuración de NIP guardada.', 'success');
+      try {
+        await setDoc(doc(db, getColName('configuracion', business), 'security'), next, {
+          merge: true,
+        });
+      } catch (err) {
+        console.warn('Configuración guardada localmente (sin permiso remoto):', err);
+      }
+      notify('Seguridad actualizada', 'Configuración guardada.', 'success');
     },
     [db, business, notify]
   );
@@ -2239,9 +2536,13 @@ export default function App() {
       } catch {
         // ignore
       }
-      await setDoc(doc(db, getColName('configuracion', 'drinks'), 'security'), next, {
-        merge: true,
-      });
+      try {
+        await setDoc(doc(db, getColName('configuracion', 'drinks'), 'security'), next, {
+          merge: true,
+        });
+      } catch (err) {
+        console.warn('Configuración de Bar guardada localmente (sin permiso remoto):', err);
+      }
     },
     [db, business]
   );
@@ -2397,6 +2698,24 @@ export default function App() {
 
       const originLabel =
         params.fromLocation === UNASSIGNED_LOC_KEY ? 'Sin ubicar' : params.fromLocation;
+      const newLog: StockTransferLog = {
+        id: `tr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        productId: params.product.id,
+        productName: params.product.nombre,
+        fromLocation: originLabel,
+        toLocation: params.toLocation,
+        qty: params.qty,
+        fecha: new Date().toISOString(),
+      };
+      setStockTransfers((prev) => {
+        const next = [newLog, ...prev].slice(0, 300);
+        try {
+          localStorage.setItem(`nexus_transfers_${business}`, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
       notify(
         'Traspaso aplicado',
         `${params.qty}x ${params.product.nombre}: ${originLabel} -> ${params.toLocation}`,
@@ -2445,6 +2764,17 @@ export default function App() {
       notify('Ticket actualizado', `Formato ${params.receiptWidth} guardado.`, 'success');
     },
     [securityConfig, handleSaveSecurityConfig, notify]
+  );
+
+  const handleSaveBrandIdentity = useCallback(
+    async (params: { brandDisplayName: string; brandTagline: string }) => {
+      await handleSaveSecurityConfig({
+        ...securityConfig,
+        brandDisplayName: params.brandDisplayName,
+        brandTagline: params.brandTagline,
+      });
+    },
+    [securityConfig, handleSaveSecurityConfig]
   );
 
   const handleDeleteTable = useCallback(
@@ -2529,10 +2859,10 @@ export default function App() {
         <button
           type="button"
           onClick={() => handleNavigate('home')}
-          className={`flex min-h-[40px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold transition-colors ${
+          className={`flex min-h-[40px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold transition-all ${
             activeTab === 'home'
-              ? 'bg-indigo-600 text-white'
-              : 'text-slate-300 hover:bg-slate-800'
+              ? 'btn-premium-indigo text-white'
+              : 'text-slate-300 hover:bg-slate-800/75 hover:text-white'
           }`}
         >
           <Home className={`h-4 w-4 ${activeTab === 'home' ? 'text-white' : 'text-indigo-400'}`} />
@@ -2542,10 +2872,10 @@ export default function App() {
         <button
           type="button"
           onClick={() => handleNavigate('venta')}
-          className={`flex min-h-[40px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold transition-colors ${
+          className={`flex min-h-[40px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold transition-all ${
             activeTab === 'venta'
-              ? 'bg-indigo-600 text-white'
-              : 'text-slate-300 hover:bg-slate-800'
+              ? 'btn-premium-indigo text-white'
+              : 'text-slate-300 hover:bg-slate-800/75 hover:text-white'
           }`}
         >
           <ShoppingCart
@@ -2558,10 +2888,10 @@ export default function App() {
           <button
             type="button"
             onClick={() => handleNavigate('kds')}
-            className={`flex min-h-[40px] w-full items-center justify-between rounded-xl px-3.5 font-semibold transition-colors ${
+            className={`flex min-h-[40px] w-full items-center justify-between rounded-xl px-3.5 font-semibold transition-all ${
               activeTab === 'kds'
-                ? 'bg-indigo-600 text-white'
-                : 'text-slate-300 hover:bg-slate-800'
+                ? 'btn-premium-indigo text-white'
+                : 'text-slate-300 hover:bg-slate-800/75 hover:text-white'
             }`}
           >
             <span className="flex items-center gap-3">
@@ -2586,10 +2916,10 @@ export default function App() {
         <button
           type="button"
           onClick={() => handleNavigate('historial')}
-          className={`flex min-h-[40px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold transition-colors ${
+          className={`flex min-h-[40px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold transition-all ${
             activeTab === 'historial'
-              ? 'bg-indigo-600 text-white'
-              : 'text-slate-300 hover:bg-slate-800'
+              ? 'btn-premium-indigo text-white'
+              : 'text-slate-300 hover:bg-slate-800/75 hover:text-white'
           }`}
         >
           <History
@@ -2603,10 +2933,10 @@ export default function App() {
           <button
             type="button"
             onClick={() => setInvMenuOpen((v) => !v)}
-            className={`flex min-h-[40px] w-full items-center justify-between rounded-xl px-3.5 font-semibold transition-colors ${
+            className={`flex min-h-[40px] w-full items-center justify-between rounded-xl px-3.5 font-semibold transition-all ${
               activeTab === 'inventario'
-                ? 'bg-indigo-600/15 text-indigo-300'
-                : 'text-slate-300 hover:bg-slate-800'
+                ? 'bg-indigo-500/15 text-indigo-400'
+                : 'text-slate-300 hover:bg-slate-800/75 hover:text-white'
             }`}
           >
             <span className="flex items-center gap-3">
@@ -2620,7 +2950,7 @@ export default function App() {
             )}
           </button>
           {invMenuOpen && (
-            <div className="ml-6 mt-1 space-y-1 border-l border-slate-800 pl-3 text-xs">
+            <div className="ml-6 mt-1 space-y-0.5 border-l border-white/[0.08] pl-3 text-xs">
               {(
                 [
                   { sub: 'prodList', label: 'Productos' },
@@ -2635,8 +2965,8 @@ export default function App() {
                   onClick={() => handleNavigate('inventario', { subTab: item.sub })}
                   className={`block min-h-[34px] w-full rounded-lg px-2.5 text-left font-medium transition-colors ${
                     activeTab === 'inventario' && invSubTab === item.sub
-                      ? 'bg-indigo-600/25 font-bold text-indigo-300'
-                      : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                      ? 'bg-indigo-500/20 font-semibold text-indigo-300'
+                      : 'text-slate-400 hover:bg-slate-800/75 hover:text-white'
                   }`}
                 >
                   {item.label}
@@ -2649,10 +2979,10 @@ export default function App() {
         <button
           type="button"
           onClick={() => handleNavigate('clientes', { customerFilter: 'fiados' })}
-          className={`flex min-h-[40px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold transition-colors ${
+          className={`flex min-h-[40px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold transition-all ${
             activeTab === 'clientes'
-              ? 'bg-indigo-600 text-white'
-              : 'text-slate-300 hover:bg-slate-800'
+              ? 'btn-premium-indigo text-white'
+              : 'text-slate-300 hover:bg-slate-800/75 hover:text-white'
           }`}
         >
           <Users
@@ -2664,10 +2994,10 @@ export default function App() {
         <button
           type="button"
           onClick={() => handleNavigate('utilidades')}
-          className={`flex min-h-[40px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold transition-colors ${
+          className={`flex min-h-[40px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold transition-all ${
             activeTab === 'utilidades'
-              ? 'bg-indigo-600 text-white'
-              : 'text-slate-300 hover:bg-slate-800'
+              ? 'btn-premium-indigo text-white'
+              : 'text-slate-300 hover:bg-slate-800/75 hover:text-white'
           }`}
         >
           <BarChart3
@@ -2682,21 +3012,24 @@ export default function App() {
             closeSidebar();
             setCajaOpen(true);
           }}
-          className="flex min-h-[40px] w-full items-center gap-3 rounded-xl px-3.5 font-semibold text-slate-300 hover:bg-slate-800"
+          className="flex min-h-[40px] w-full items-center justify-between rounded-xl px-3.5 font-semibold text-slate-300 transition-all hover:bg-slate-800/75 hover:text-white"
         >
-          <Vault className="h-4 w-4 text-amber-400" />
-          <span>Caja Chica</span>
+          <span className="flex items-center gap-3">
+            <Vault className="h-4 w-4 text-amber-400" />
+            <span>Caja Chica</span>
+          </span>
+          <ChevronRight className="h-3.5 w-3.5 text-slate-500" />
         </button>
 
         {/* Configuración (collapsed by default; expands to Estilo, Negocio, JSON) */}
-        <div className="my-2 border-t border-slate-800 pt-2">
+        <div className="my-2 border-t border-white/[0.07] pt-2">
           <button
             type="button"
             onClick={() => setConfigMenuOpen((v) => !v)}
-            className={`flex min-h-[40px] w-full items-center justify-between rounded-xl px-3.5 font-semibold transition-colors ${
+            className={`flex min-h-[40px] w-full items-center justify-between rounded-xl px-3.5 font-semibold transition-all ${
               activeTab === 'config'
-                ? 'bg-indigo-600/15 text-indigo-300'
-                : 'text-slate-300 hover:bg-slate-800'
+                ? 'bg-indigo-500/15 text-indigo-400'
+                : 'text-slate-300 hover:bg-slate-800/75 hover:text-white'
             }`}
           >
             <span className="flex items-center gap-3">
@@ -2710,14 +3043,14 @@ export default function App() {
             )}
           </button>
           {configMenuOpen && (
-            <div className="ml-6 mt-1 space-y-1 border-l border-slate-800 pl-3 text-xs">
+            <div className="ml-6 mt-1 space-y-0.5 border-l border-white/[0.08] pl-3 text-xs">
               <button
                 type="button"
                 onClick={() => handleNavigate('config', { configSubTab: 'apariencia' })}
                 className={`block min-h-[34px] w-full rounded-lg px-2.5 text-left font-medium transition-colors ${
                   activeTab === 'config' && configSubTab === 'apariencia'
-                    ? 'bg-indigo-600/25 font-bold text-indigo-300'
-                    : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                    ? 'bg-indigo-500/20 font-semibold text-indigo-300'
+                    : 'text-slate-400 hover:bg-slate-800/75 hover:text-white'
                 }`}
               >
                 Estilo y Tema
@@ -2727,8 +3060,8 @@ export default function App() {
                 onClick={() => handleNavigate('config', { configSubTab: 'negocio' })}
                 className={`block min-h-[34px] w-full rounded-lg px-2.5 text-left font-medium transition-colors ${
                   activeTab === 'config' && configSubTab === 'negocio'
-                    ? 'bg-indigo-600/25 font-bold text-indigo-300'
-                    : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                    ? 'bg-indigo-500/20 font-semibold text-indigo-300'
+                    : 'text-slate-400 hover:bg-slate-800/75 hover:text-white'
                 }`}
               >
                 Tickets, Logo, QR y NIP
@@ -2738,8 +3071,8 @@ export default function App() {
                 onClick={() => handleNavigate('config', { configSubTab: 'datos' })}
                 className={`block min-h-[34px] w-full rounded-lg px-2.5 text-left font-medium transition-colors ${
                   activeTab === 'config' && configSubTab === 'datos'
-                    ? 'bg-indigo-600/25 font-bold text-indigo-300'
-                    : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                    ? 'bg-indigo-500/20 font-semibold text-indigo-300'
+                    : 'text-slate-400 hover:bg-slate-800/75 hover:text-white'
                 }`}
               >
                 JSON y Respaldo
@@ -2749,11 +3082,11 @@ export default function App() {
         </div>
       </nav>
 
-      <div className="space-y-2 border-t border-slate-800 p-3">
+      <div className="space-y-2 border-t border-white/[0.07] p-3">
         <button
           type="button"
           onClick={() => setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-          className="flex min-h-[38px] w-full items-center justify-between rounded-xl border border-slate-800 bg-slate-950/70 px-3.5 text-xs font-bold text-slate-200 transition-colors hover:bg-slate-800"
+          className="nexus-header-chip flex min-h-[38px] w-full items-center justify-between rounded-xl border border-white/[0.08] bg-slate-950/70 px-3.5 text-xs font-bold text-slate-200 transition-colors hover:bg-slate-800"
         >
           <span className="flex items-center gap-2">
             {themeMode === 'dark' ? (
@@ -2765,6 +3098,21 @@ export default function App() {
           </span>
         </button>
         <PWAInstallButton variant="full" />
+        {business === 'drinks' && isBarPinConfigured && barSessionUnlocked && (
+          <button
+            type="button"
+            onClick={() => {
+              closeSidebar();
+              setBarSessionUnlocked(false);
+            }}
+            className="nexus-header-chip flex min-h-[38px] w-full items-center justify-between rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-3.5 text-xs font-bold text-cyan-300 transition-colors hover:bg-cyan-500/20 sm:hidden"
+          >
+            <span className="flex items-center gap-2">
+              <Lock className="h-4 w-4 shrink-0" />
+              <span>Bloquear Nexus Bar</span>
+            </span>
+          </button>
+        )}
       </div>
     </>
   );
@@ -2772,8 +3120,8 @@ export default function App() {
   return (
     <div className="nexus-shell nexus-app-viewport flex w-screen flex-col overflow-hidden text-slate-100 select-none">
       {/* HEADER */}
-      <header className="z-30 flex h-14 shrink-0 items-center justify-between gap-1 border-b border-white/[0.06] bg-slate-900/80 px-2 backdrop-blur-xl shadow-[0_4px_24px_-8px_rgba(0,0,0,0.7)] sm:gap-2 sm:px-5">
-        <div className="flex min-w-0 items-center gap-1 sm:gap-3">
+      <header className="nexus-header z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] bg-slate-900/80 px-2.5 backdrop-blur-xl shadow-[0_4px_24px_-8px_rgba(0,0,0,0.7)] sm:gap-2.5 sm:px-5">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
           <button
             type="button"
             onClick={() => setSidebarOpen(true)}
@@ -2783,15 +3131,116 @@ export default function App() {
             <Menu className="h-4 w-4 sm:h-5 sm:w-5" />
           </button>
 
-          <select
-            value={business}
-            onChange={(e) => handleChangeBusiness(e.target.value as BusinessId)}
-            aria-label="Seleccionar sucursal"
-            className="h-9 max-w-[92px] truncate rounded-xl border border-indigo-400/30 bg-slate-950/90 px-1.5 text-xs font-bold text-indigo-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] focus:border-indigo-400 focus:outline-none sm:h-10 sm:max-w-none sm:px-2.5 sm:text-sm"
-          >
-            <option value="drinks">Nexus Bar</option>
-            <option value="comercial">Nexus POS</option>
-          </select>
+          {/* Unified Brand Logo + Branch Switcher Dropdown */}
+          <div ref={branchMenuRef} className="relative min-w-0">
+            <button
+              type="button"
+              onClick={() => setBranchMenuOpen((v) => !v)}
+              aria-expanded={branchMenuOpen}
+              aria-haspopup="listbox"
+              aria-label="Cambiar sucursal"
+              className={`nexus-header-chip flex h-9 items-center gap-1.5 rounded-xl border px-2 text-xs font-bold transition-all sm:h-10 sm:gap-2 sm:px-2.5 sm:text-sm ${
+                branchMenuOpen
+                  ? 'border-indigo-400/60 bg-indigo-500/15 text-white'
+                  : 'border-white/[0.08] bg-slate-950/90 text-slate-100 hover:border-indigo-400/45'
+              }`}
+            >
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-slate-900/90 p-0.5 sm:h-7 sm:w-7">
+                <BrandLogo
+                  business={business}
+                  customLogoUrl={securityConfig.customLogo}
+                  stylePreset={stylePreset}
+                  themeMode={themeMode}
+                  customAccentColor={customAccentColor}
+                  alt={getBusinessLabel(business)}
+                  className="h-full w-full object-contain"
+                />
+              </span>
+              <span className="max-w-[78px] truncate font-display font-bold tracking-tight sm:max-w-[140px]">
+                {business === 'drinks' ? 'Nexus Bar' : 'Nexus POS'}
+              </span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 shrink-0 text-indigo-400 transition-transform duration-150 ${
+                  branchMenuOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {branchMenuOpen && (
+              <div
+                role="listbox"
+                aria-label="Sucursales"
+                className="nexus-popover nexus-pop-in absolute left-0 top-[calc(100%+8px)] z-50 w-64 rounded-2xl border p-1.5"
+              >
+                {(
+                  [
+                    {
+                      id: 'comercial' as BusinessId,
+                      title: 'Nexus POS',
+                      subtitle: 'Mostrador · Ventas rápidas',
+                      locked: false,
+                    },
+                    {
+                      id: 'drinks' as BusinessId,
+                      title: 'Nexus Bar',
+                      subtitle: 'Barra · Mesas y comandas',
+                      locked: isBarPinConfigured && !barSessionUnlocked,
+                    },
+                  ] as const
+                ).map((item) => {
+                  const selected = business === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      onClick={() => {
+                        setBranchMenuOpen(false);
+                        if (item.id !== business) {
+                          handleChangeBusiness(item.id);
+                        }
+                      }}
+                      className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                        selected
+                          ? 'bg-indigo-600/15 text-indigo-300'
+                          : 'text-slate-200 hover:bg-slate-800/80'
+                      }`}
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-slate-950/90 p-1">
+                          <BrandLogo
+                            business={item.id}
+                            customLogoUrl={
+                              item.id === business ? securityConfig.customLogo : undefined
+                            }
+                            stylePreset={stylePreset}
+                            themeMode={themeMode}
+                            customAccentColor={customAccentColor}
+                            alt={item.title}
+                            className="h-full w-full object-contain"
+                          />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate font-display text-xs font-bold text-white">
+                            {item.title}
+                          </p>
+                          <p className="truncate text-[11px] text-slate-400">{item.subtitle}</p>
+                        </div>
+                      </div>
+                      {selected ? (
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-white">
+                          <Check className="h-3 w-3" />
+                        </span>
+                      ) : item.locked ? (
+                        <Lock className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
@@ -2810,7 +3259,9 @@ export default function App() {
                   ? 'En línea · Ver estado de sincronización'
                   : 'Sin internet · Ver cola de pendientes'
             }
-            className={`relative flex h-9 items-center justify-center gap-1.5 rounded-xl border px-2 text-xs font-bold transition-colors whitespace-nowrap sm:h-10 sm:px-2.5 ${
+            className={`nexus-header-chip relative h-9 items-center justify-center gap-1.5 rounded-xl border px-2 text-xs font-bold transition-colors whitespace-nowrap sm:flex sm:h-10 sm:px-2.5 ${
+              pendingSyncSales.length > 0 || !isOnline ? 'flex' : 'hidden'
+            } ${
               pendingSyncSales.length > 0
                 ? 'border-amber-400/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
                 : isOnline
@@ -2844,7 +3295,7 @@ export default function App() {
               onClick={() => setBarSessionUnlocked(false)}
               aria-label="Bloquear Nexus Bar ahora"
               title="Bloquear Nexus Bar ahora"
-              className="flex h-9 w-9 items-center justify-center gap-1 rounded-xl border border-cyan-500/30 bg-cyan-500/10 text-xs font-bold text-cyan-300 transition-colors hover:bg-cyan-500/20 sm:h-10 sm:w-auto sm:px-2.5"
+              className="hidden h-9 w-9 items-center justify-center gap-1 rounded-xl border border-cyan-500/30 bg-cyan-500/10 text-xs font-bold text-cyan-300 transition-colors hover:bg-cyan-500/20 sm:flex sm:h-10 sm:w-auto sm:px-2.5"
             >
               <Lock className="h-3.5 w-3.5 shrink-0" />
               <span className="hidden md:inline">Bloquear</span>
@@ -2852,24 +3303,24 @@ export default function App() {
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-          {/* STRICTLY ONLY IN NEXUS BAR ('drinks') — unified Mesas y Comandas */}
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          {/* STRICTLY ONLY IN NEXUS BAR ('drinks') — unified Mesas y Comandas (desktop/tablet header) */}
           {business === 'drinks' && (
             <button
               type="button"
               onClick={() => handleNavigate('kds')}
               aria-label={`Mesas y Comandas (${activeTable})`}
               title={`Mesas y Comandas · ${activeTable}`}
-              className={`relative flex h-9 w-9 items-center justify-center gap-1.5 rounded-xl border text-xs font-bold transition-colors whitespace-nowrap sm:h-10 sm:w-auto sm:px-2.5 ${
+              className={`relative hidden h-9 items-center justify-center gap-1.5 rounded-xl border text-xs font-bold transition-colors whitespace-nowrap sm:flex sm:h-10 sm:w-auto sm:px-2.5 ${
                 activeTab === 'kds'
                   ? 'border-emerald-400 bg-emerald-600 text-white'
-                  : 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                  : 'nexus-header-chip border-emerald-500/30 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
               }`}
             >
               <UtensilsCrossed className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               <span className="hidden max-w-[92px] truncate sm:inline">{activeTable}</span>
               {kdsPendingCount > 0 && (
-                <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-bold text-white sm:static sm:h-5 sm:min-w-[20px] sm:text-[10px]">
+                <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[10px] font-bold text-white">
                   {kdsPendingCount}
                 </span>
               )}
@@ -2881,10 +3332,10 @@ export default function App() {
             onClick={() => handleNavigate('home')}
             aria-label="Inicio"
             title="Inicio"
-            className={`flex h-9 w-8 items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition-all lg:hidden sm:h-10 sm:w-auto sm:px-2.5 ${
+            className={`flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition-all lg:hidden sm:h-10 sm:w-auto sm:px-2.5 ${
               activeTab === 'home'
                 ? 'btn-premium-indigo text-white'
-                : 'border border-white/[0.06] bg-slate-800/70 text-slate-300 hover:bg-slate-700/80'
+                : 'border border-white/[0.08] bg-slate-800/75 text-slate-300 hover:bg-slate-700/80'
             }`}
           >
             <Home className="h-4 w-4" />
@@ -2896,10 +3347,10 @@ export default function App() {
             onClick={() => handleNavigate('clientes', { customerFilter: 'fiados' })}
             aria-label="Clientes y Fiados"
             title="Clientes y Fiados (cobrar cuentas)"
-            className={`relative flex h-9 w-8 items-center justify-center gap-1.5 rounded-xl border text-xs font-bold transition-all whitespace-nowrap sm:h-10 sm:w-auto sm:px-2.5 ${
+            className={`relative flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border text-xs font-bold transition-all whitespace-nowrap sm:h-10 sm:w-auto sm:px-2.5 ${
               activeTab === 'clientes'
                 ? 'border-amber-400 bg-amber-600 text-white'
-                : 'border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
+                : 'nexus-header-chip border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
             }`}
           >
             <Users className="h-4 w-4" />
@@ -2916,7 +3367,7 @@ export default function App() {
             onClick={() => handleNavigate('venta')}
             aria-label="Venta rápida"
             title="Venta rápida"
-            className={`flex h-9 w-8 items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap sm:h-10 sm:w-auto sm:px-3 ${
+            className={`flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap sm:h-10 sm:w-auto sm:px-3 ${
               activeTab === 'venta'
                 ? 'btn-premium-emerald text-white'
                 : 'btn-premium-indigo text-white'
@@ -2931,7 +3382,7 @@ export default function App() {
             onClick={() => setTransferOpen(true)}
             aria-label="Datos SPEI"
             title="Datos SPEI"
-            className="flex h-9 w-8 items-center justify-center gap-1.5 rounded-xl border border-cyan-400/30 bg-cyan-500/10 text-xs font-bold text-cyan-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] hover:bg-cyan-500/20 whitespace-nowrap sm:h-10 sm:w-auto sm:px-2.5"
+            className="nexus-header-chip flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-cyan-400/30 bg-cyan-500/10 text-xs font-bold text-cyan-400 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-all hover:border-cyan-400/55 hover:bg-cyan-500/20 whitespace-nowrap sm:h-10 sm:w-auto sm:px-3"
           >
             <Landmark className="h-4 w-4" />
             <span className="hidden sm:inline">SPEI</span>
@@ -2947,21 +3398,34 @@ export default function App() {
         >
           <aside
             onClick={(e) => e.stopPropagation()}
-            className="flex h-full w-72 flex-col border-r border-white/[0.07] bg-slate-900/95 backdrop-blur-xl shadow-2xl"
+            className="nexus-sidebar flex h-full w-72 flex-col border-r border-white/[0.07] bg-slate-900/95 backdrop-blur-xl shadow-2xl"
           >
-            <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
-              <div>
-                <h2 className="font-display text-base font-extrabold text-white">
-                  {getBusinessLabel(business)}
-                </h2>
-                <p className="text-[11px] font-medium text-indigo-400">
-                  {isOnline ? 'Sincronización activa' : 'Modo sin internet'}
-                </p>
+            <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-4 py-3.5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-slate-950 p-1">
+                  <BrandLogo
+                    business={business}
+                    customLogoUrl={securityConfig.customLogo}
+                    stylePreset={stylePreset}
+                    themeMode={themeMode}
+                    customAccentColor={customAccentColor}
+                    alt={getBusinessLabel(business)}
+                    className="h-full w-full object-contain"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="truncate font-display text-sm font-extrabold text-white">
+                    {securityConfig.brandDisplayName?.trim() || getBusinessLabel(business)}
+                  </h2>
+                  <p className="truncate text-[11px] font-medium text-indigo-400">
+                    {isOnline ? 'Sincronización activa' : 'Modo sin internet'}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
                 onClick={closeSidebar}
-                className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -2973,7 +3437,42 @@ export default function App() {
 
       {/* WORKSPACE BODY (Persistent Desktop Rail + Main View) */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <aside className="hidden w-60 shrink-0 flex-col border-r border-white/[0.06] bg-slate-900/75 backdrop-blur-xl lg:flex">
+        <aside className="nexus-sidebar hidden w-60 shrink-0 flex-col border-r border-white/[0.06] bg-slate-900/75 backdrop-blur-xl lg:flex">
+          <button
+            type="button"
+            onClick={() => handleNavigate('home')}
+            className="flex items-center gap-3 border-b border-slate-800/80 px-4 py-3.5 text-left transition-colors hover:bg-slate-800/40"
+          >
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-slate-950/90 p-1.5 shadow-sm">
+              <BrandLogo
+                business={business}
+                customLogoUrl={securityConfig.customLogo}
+                stylePreset={stylePreset}
+                themeMode={themeMode}
+                customAccentColor={customAccentColor}
+                alt={getBusinessLabel(business)}
+                className="h-full w-full object-contain"
+              />
+            </div>
+            <div className="min-w-0">
+              {securityConfig.brandDisplayName?.trim() ? (
+                <p className="truncate font-display text-sm font-extrabold tracking-tight text-white">
+                  {securityConfig.brandDisplayName.trim()}
+                </p>
+              ) : (
+                <p className="truncate font-display text-sm font-extrabold tracking-tight text-white">
+                  NEXUS{' '}
+                  <span className="text-indigo-400">
+                    {business === 'drinks' ? 'BAR' : 'POS'}
+                  </span>
+                </p>
+              )}
+              <p className="truncate text-[11px] text-slate-400">
+                {securityConfig.brandTagline?.trim() ||
+                  (business === 'drinks' ? 'Barra y comandas' : 'Mostrador y ventas')}
+              </p>
+            </div>
+          </button>
           {renderNavSections()}
         </aside>
 
@@ -2993,10 +3492,16 @@ export default function App() {
               business={business}
               isOnline={isOnline}
               pendingSyncCount={pendingSyncSales.length}
-              logoSrc={logoSrc}
+              customLogoUrl={securityConfig.customLogo}
+              brandDisplayName={securityConfig.brandDisplayName}
+              brandTagline={securityConfig.brandTagline}
+              stylePreset={stylePreset}
+              themeMode={themeMode}
+              customAccentColor={customAccentColor}
               salesToday={homeMetrics.salesToday}
               lowStockCount={homeMetrics.lowStockCount}
               totalReceivable={homeMetrics.totalReceivable}
+              debtorsCount={debtorsCount}
               onOpenSyncQueue={() => setSyncQueueOpen(true)}
               onNavigate={(tab, opts) => handleNavigate(tab, opts)}
             />
@@ -3064,11 +3569,13 @@ export default function App() {
               products={products}
               entradas={entradas}
               mermas={mermas}
+              transfers={stockTransfers}
               cajaMovs={cajaMovs}
               expenses={expenses}
               customers={customers}
               onOpenSaleDetail={(id) => setDetailSaleId(id)}
               onPrintSale={handlePrintSale}
+              onSaveCustomerPhone={handleSaveCustomerPhone}
             />
           )}
 
@@ -3091,6 +3598,7 @@ export default function App() {
                 setTransferStockModalState({ open: true, product: prod || null })
               }
               onOpenProductModal={(pid) => setProductModalState({ open: true, productId: pid })}
+              onDeleteProduct={handleDeleteProduct}
               onSaveLoteExisting={handleSaveLoteExisting}
               onSaveLoteNewProduct={handleSaveLoteNewProduct}
               onOpenEditEntrada={(ent) =>
@@ -3113,6 +3621,7 @@ export default function App() {
               onOpenCustomerModal={(cust) =>
                 setCustomerModalState({ open: true, customer: cust || null })
               }
+              onDeleteCustomer={handleDeleteCustomer}
               onOpenConsolidated={(cid) => setConsolidatedCustomerId(cid)}
               onPayDebt={handleOpenAbono}
             />
@@ -3143,9 +3652,13 @@ export default function App() {
               onChangeThemeMode={setThemeMode}
               stylePreset={stylePreset}
               onChangeStylePreset={setStylePreset}
+              customAccentColor={customAccentColor}
+              onChangeCustomAccentColor={setCustomAccentColor}
               haloEnabled={haloEnabled}
               onToggleHalo={setHaloEnabled}
-              logoSrc={logoSrc}
+              surfacePattern={surfacePattern}
+              onChangeSurfacePattern={setSurfacePattern}
+              customLogoUrl={securityConfig.customLogo}
               hasCustomLogo={Boolean(securityConfig.customLogo)}
               securityConfig={securityConfig}
               firebaseProjectId={getStoredFirebaseConfig().projectId || ''}
@@ -3161,6 +3674,7 @@ export default function App() {
               onOpenDbConfig={() => requirePin('dbConfig', () => setConfigModalOpen(true))}
               onExportBackupJson={handleExportBackupJson}
               onSaveTicketSettings={handleSaveTicketSettings}
+              onSaveBrandIdentity={handleSaveBrandIdentity}
             />
           )}
         </main>
@@ -3194,6 +3708,7 @@ export default function App() {
         ticketFooter={securityConfig.ticketFooter}
         onClose={() => setPostCheckoutSale(null)}
         onPrintSale={handlePrintSale}
+        onSaveCustomerPhone={handleSaveCustomerPhone}
       />
 
       <CustomItemModal
@@ -3243,6 +3758,7 @@ export default function App() {
         onClose={() => setDetailSaleId(null)}
         onRefund={handleRefundSale}
         onPrintSale={handlePrintSale}
+        onSaveCustomerPhone={handleSaveCustomerPhone}
       />
 
       <ProductModal
@@ -3311,6 +3827,7 @@ export default function App() {
         filterMode={customerFilterMode}
         onClose={() => setConsolidatedCustomerId(null)}
         onPayDebt={handleOpenAbono}
+        onSaveCustomerPhone={handleSaveCustomerPhone}
       />
 
       <CajaModal
@@ -3442,12 +3959,13 @@ export default function App() {
         busy={abonoBusy}
         onClose={() => setAbonoCustomerId(null)}
         onConfirm={handleConfirmAbono}
+        onSaveCustomerPhone={handleSaveCustomerPhone}
       />
 
       {/* Custom In-App Confirmation Modal */}
       {confirmState.open && (
         <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-xs space-y-4 rounded-3xl border border-slate-800 bg-slate-900 p-5">
+          <div className="nexus-modal-card w-full max-w-xs space-y-4 rounded-3xl border p-5">
             <h3 className="font-display text-sm font-bold text-white">{confirmState.title}</h3>
             <p className="text-xs leading-relaxed text-slate-300">{confirmState.message}</p>
             <div className="flex gap-2">
